@@ -46,5 +46,8 @@ its category's permissions.
    npm start
    ```
 
+To (re)apply the logo and banner in `assets/` as the bot's avatar, profile banner and app icon,
+run `npm run branding` once.
+
 The bot must stay running for rooms to work. Use a always-on machine or a host
 (for example a VPS or a Node hosting panel) and run `npm start` there.

@@ -5,7 +5,7 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const {
-  Client, GatewayIntentBits, Events, ChannelType, OverwriteType, MessageFlags,
+  Client, GatewayIntentBits, Events, ChannelType, OverwriteType, MessageFlags, ActivityType,
   PermissionFlagsBits: P, SlashCommandBuilder, REST, Routes,
   EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
 } = require('discord.js');
@@ -304,6 +304,10 @@ async function handleButton(interaction) {
 // ---------- startup ----------
 client.once(Events.ClientReady, async () => {
   console.log(`Doodify Voice online as ${client.user.tag}`);
+  client.user.setPresence({
+    status: 'online',
+    activities: [{ type: ActivityType.Custom, name: 'custom', state: 'Join a JOIN TO CREATE channel 🔊' }],
+  });
   const rest = new REST().setToken(TOKEN);
   const route = GUILD_ID ? Routes.applicationGuildCommands(client.user.id, GUILD_ID) : Routes.applicationCommands(client.user.id);
   await rest.put(route, { body: commands });
