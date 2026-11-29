@@ -46,6 +46,7 @@ async function createRoom(member, creator) {
     parent: creator.parentId ?? undefined,
     bitrate: Math.min(96000, guild.maximumBitrate),
   });
+  await ensureBotAccess(channel);
   await grantOwner(channel, member.id);
 
   rooms[channel.id] = {
@@ -143,8 +144,17 @@ function categoryValue(channel, roleId, flag) {
   return null;
 }
 
+// The bot keeps its own member overwrite on every room. Member overwrites beat role denies, so
+// locking a room (which denies Connect to @everyone and every role, including the bot's roles)
+// can never lock the bot out of the channel it has to manage.
+async function ensureBotAccess(channel) {
+  await channel.permissionOverwrites.edit(client.user.id,
+    { ViewChannel: true, Connect: true, ManageChannels: true, MoveMembers: true }, memberOpts);
+}
+
 // Lock (or restore) one permission for @everyone and every role overwrite on the room.
 async function setForAllRoles(channel, flagName, flag, lock) {
+  await ensureBotAccess(channel);
   const roleIds = new Set([channel.guild.id]);
   for (const o of channel.permissionOverwrites.cache.values()) if (o.type === OverwriteType.Role) roleIds.add(o.id);
   for (const id of roleIds) {
@@ -154,6 +164,25 @@ async function setForAllRoles(channel, flagName, flag, lock) {
 
 async function grantOwner(channel, userId) {
   await channel.permissionOverwrites.edit(userId, { ViewChannel: true, Connect: true, Speak: true, Stream: true, MoveMembers: true }, memberOpts);
+}
+
+// Let members into a room (works while it is locked), pull them in from the waiting room,
+// and DM them a link. Returns a short summary for the owner.
+async function inviteMembers(channel, room, inviter, userIds) {
+  await ensureBotAccess(channel);
+  const invited = [];
+  const skipped = [];
+  for (const id of userIds) {
+    const member = await channel.guild.members.fetch(id).catch(() => null);
+    if (!member || member.user.bot || isOwner(room, id)) { skipped.push(id); continue; }
+    await channel.permissionOverwrites.edit(id, { ViewChannel: true, Connect: true }, memberOpts);
+    if (room.waitingId && member.voice.channelId === room.waitingId) await member.voice.setChannel(channel).catch(() => {});
+    const url = `https://discord.com/channels/${channel.guild.id}/${channel.id}`;
+    await member.send(ui.inviteDm(inviter.id, channel.name, channel.guild.name, url)).catch(() => {}); // DMs may be closed
+    invited.push(id);
+  }
+  if (!invited.length) return 'Nobody new to invite (owners and bots are skipped).';
+  return `Invited ${invited.map(id => `<@${id}>`).join(', ')}. They can join now, even if the room is locked.`;
 }
 
 // Shared by slash commands and the welcome message buttons; each returns a short confirmation.
@@ -217,6 +246,7 @@ async function announceWaiting(member, roomId) {
 const user = (b, d) => b.addUserOption(o => o.setName('user').setDescription(d).setRequired(true));
 const commands = [
   user(new SlashCommandBuilder().setName('ban').setDescription('Block someone from joining your room'), 'Who to block'),
+  user(new SlashCommandBuilder().setName('invite').setDescription('Let someone join your room, even when it is locked'), 'Who to invite'),
   new SlashCommandBuilder().setName('limit').setDescription('Set how many people can join your room')
     .addIntegerOption(o => o.setName('amount').setDescription('0 removes the limit').setMinValue(0).setMaxValue(99).setRequired(true)),
   new SlashCommandBuilder().setName('waitingroom').setDescription('Create or remove a waiting room for your room'),
@@ -247,6 +277,15 @@ const reply = (i, text) => i.reply({ content: text, flags: MessageFlags.Ephemera
 client.on(Events.InteractionCreate, async interaction => {
   try {
     if (interaction.isButton()) return await handleButton(interaction);
+    if (interaction.isUserSelectMenu() && interaction.customId.startsWith('invite:')) {
+      const roomId = interaction.customId.split(':')[1];
+      const room = rooms[roomId];
+      const channel = interaction.guild?.channels.cache.get(roomId);
+      if (!room || !channel) return reply(interaction, 'This room no longer exists.');
+      if (!isOwner(room, interaction.user.id)) return reply(interaction, 'Only the room owner or a co-owner can do that.');
+      const summary = await inviteMembers(channel, room, interaction.user, interaction.values);
+      return interaction.update(ui.notice(`${ui.E.link} ${summary}`, interaction.guild.name));
+    }
     if (!interaction.isChatInputCommand()) return;
     if (!interaction.inGuild()) return reply(interaction, 'Use Doodify Voice inside a server.');
 
@@ -300,6 +339,7 @@ client.on(Events.InteractionCreate, async interaction => {
         renameLog.set(channel.id, [...recent, now]);
         return reply(interaction, 'Room renamed.');
       }
+      case 'invite': return reply(interaction, await inviteMembers(channel, room, interaction.user, [target.id]));
       case 'private': return reply(interaction, await lockRoom(channel, room));
       case 'public': return reply(interaction, await unlockRoom(channel, room));
       case 'waitingroom': return reply(interaction, await toggleWaitingRoom(channel, room));
@@ -364,6 +404,7 @@ async function handleButton(interaction) {
     if (op === 'lock') return reply(interaction, await lockRoom(channel, room));
     if (op === 'unlock') return reply(interaction, await unlockRoom(channel, room));
     if (op === 'waiting') return reply(interaction, await toggleWaitingRoom(channel, room));
+    if (op === 'invite') return interaction.reply(ui.invitePicker(roomId));
     if (op === 'close') return interaction.reply(ui.confirmClose(roomId));
     if (op === 'closeconfirm') {
       await interaction.update(ui.notice(`${E.cross} **Closing the room...**`, guildName));
@@ -505,6 +546,8 @@ client.once(Events.ClientReady, async () => {
     const guild = client.guilds.cache.get(room.guildId);
     const channel = guild && await guild.channels.fetch(id).catch(() => null);
     if (!channel) { delete rooms[id]; continue; }
+    await ensureBotAccess(channel).catch(() => console.error(
+      `Room ${channel.name} (${id}) is locked against the bot; a server admin should delete it or reset its permissions.`));
     scheduleIfEmpty(channel);
   }
   save();

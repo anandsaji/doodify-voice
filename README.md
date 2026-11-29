@@ -10,7 +10,7 @@ in 2 minutes unless they keep it for **1 / 3 / 12 / 24 hours** or **permanently*
 Speak, Video, Send Messages, Embed Links, View Audit Log). Then run **`/setup`** (needs Manage Channels).
 
 The welcome message in each room has quick buttons for the owner: **Lock**, **Unlock**,
-**Waiting room**, **Keep 24h** and **Close room** (asks "are you sure?" privately, then deletes the room).
+**Waiting room**, **Keep 24h**, **Invite people** and **Close room** (asks "are you sure?" privately, then deletes the room).
 
 ## Commands (run inside your room or in its chat)
 
@@ -19,6 +19,7 @@ The welcome message in each room has quick buttons for the owner: **Lock**, **Un
 | `/private` / `/public` | Lock the room to people you allow, or open it again |
 | `/waitingroom` | Create or remove a waiting room. Owners get **Let in / Turn away** buttons |
 | `/ban user` | Block someone from joining (and disconnect them) |
+| `/invite user` | Let someone join even while the room is locked; they get a DM with a link |
 | `/limit amount` | Set a user limit (0 = no limit) |
 | `/rename name` | Rename the room (Discord allows 2 renames per 10 minutes) |
 | `/mute user` | Disconnect someone and keep them muted if they return. Run again to unmute |
@@ -71,7 +72,7 @@ Message Content **off** in Developer Portal > Bot.
    Lock acquired: this is the only running copy.
    Loaded N saved rooms
    Logged in to Discord as Doodify Voice#2193 (N servers)
-   Slash commands registered: 13 global commands
+   Slash commands registered: 14 global commands
    Ready. Tracking N active rooms.
    ```
 5. Stop the bot anywhere else first; a second copy only waits for the lock and then exits.

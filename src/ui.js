@@ -4,6 +4,7 @@ const path = require('path');
 const {
   ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, MediaGalleryBuilder,
   MediaGalleryItemBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, MessageFlags,
+  UserSelectMenuBuilder,
 } = require('discord.js');
 const config = require('./config');
 
@@ -52,6 +53,7 @@ function welcome(roomId, ownerId, guildName) {
     .addTextDisplayComponents(text([
       `${E.info} **How it works**`,
       `${E.shield} **/private** · **/public** — choose who can join`,
+      `${E.link} **/invite** — let someone in, even when the room is locked`,
       `${E.users} **/waitingroom** · **/limit** — let people in one by one, or cap the size`,
       `${E.pen} **/rename** · **/ban** · **/mute** — make it yours and keep it calm`,
       `${E.crown} **/owner promote** · **/claim** — share or take over the room`,
@@ -62,6 +64,9 @@ function welcome(roomId, ownerId, guildName) {
       btn(`room:${roomId}:unlock`, 'Unlock', ButtonStyle.Secondary, 'users'),
       btn(`room:${roomId}:waiting`, 'Waiting room', ButtonStyle.Secondary, 'bell'),
       btn(`keep:${roomId}:24`, 'Keep 24h', ButtonStyle.Success, 'star'),
+    ))
+    .addActionRowComponents(new ActionRowBuilder().addComponents(
+      btn(`room:${roomId}:invite`, 'Invite people', ButtonStyle.Primary, 'link'),
       btn(`room:${roomId}:close`, 'Close room', ButtonStyle.Danger, 'cross'),
     ))
     .addSeparatorComponents(divider())
@@ -115,4 +120,26 @@ function confirmClose(roomId) {
   return { components: [c], flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral };
 }
 
-module.exports = { E, welcome, emptyWarning, notice, waiting, confirmClose, KEEP_LABELS };
+// Private picker shown when the owner presses "Invite people".
+function invitePicker(roomId) {
+  const c = new ContainerBuilder().setAccentColor(BRAND)
+    .addTextDisplayComponents(text(`### ${E.link} Invite people\nPick up to 10 members. They can join even while the room is locked, and get a DM with a link.`))
+    .addActionRowComponents(new ActionRowBuilder().addComponents(
+      new UserSelectMenuBuilder().setCustomId(`invite:${roomId}`).setPlaceholder('Choose members to invite').setMinValues(1).setMaxValues(10),
+    ));
+  return { components: [c], flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral };
+}
+
+// DM sent to an invited member.
+function inviteDm(inviterId, roomName, guildName, url) {
+  const c = new ContainerBuilder().setAccentColor(BRAND)
+    .addTextDisplayComponents(text(`### ${E.logo} You're invited\n<@${inviterId}> invited you to **${roomName}** in **${guildName}**.`))
+    .addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Join the room').setURL(url),
+    ))
+    .addSeparatorComponents(divider())
+    .addTextDisplayComponents(footer(guildName));
+  return { components: [c], flags: MessageFlags.IsComponentsV2, allowedMentions: { users: [] } };
+}
+
+module.exports = { E, welcome, emptyWarning, notice, waiting, confirmClose, invitePicker, inviteDm, KEEP_LABELS };
