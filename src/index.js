@@ -4,10 +4,11 @@
 // Server admins can create that channel with /setup.
 const config = require('./config'); // loads .env and checks required variables first
 const store = require('./store');
+const ui = require('./ui');
 const {
   Client, GatewayIntentBits, Events, ChannelType, OverwriteType, MessageFlags, ActivityType, AuditLogEvent,
   PermissionFlagsBits: P, SlashCommandBuilder, REST, Routes,
-  EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  EmbedBuilder,
 } = require('discord.js');
 
 const TOKEN = config.token;
@@ -58,26 +59,7 @@ async function createRoom(member, creator) {
   } catch {
     return deleteRoom(guild, channel.id, true); // they left before we could move them
   }
-  await channel.send({ content: `${member}`, embeds: [welcomeEmbed()] }).catch(() => {});
-}
-
-function welcomeEmbed() {
-  const logo = client.user.displayAvatarURL({ extension: 'png', size: 256 });
-  return new EmbedBuilder()
-    .setColor(BRAND)
-    .setAuthor({ name: 'Doodify Voice', iconURL: logo })
-    .setThumbnail(logo)
-    .setTitle('Your room is ready')
-    .setDescription(
-      'This voice channel belongs to you. When everyone leaves, you get a ping here and can keep it ' +
-      'for a few hours or permanently; otherwise it is removed automatically.\n' +
-      'Run these commands while you are inside the room. Every command is free.')
-    .addFields(
-      { name: 'Access', value: '`/private` `/public` `/waitingroom` `/ban` `/limit`' },
-      { name: 'Moderation', value: '`/mute` `/silentmode` `/alerts`' },
-      { name: 'Ownership', value: '`/rename` `/claim` `/owner promote` `/keep`' },
-    )
-    .setFooter({ text: 'Doodify Studio · Create. Automate. Build.', iconURL: logo });
+  await channel.send(ui.welcome(channel.id, member.id, guild.name)).catch(err => console.error('welcome failed:', err.message));
 }
 
 function clearTimer(id) { clearTimeout(deleteTimers.get(id)); deleteTimers.delete(id); }
@@ -89,25 +71,6 @@ const KEEP_CHOICES = [
   { id: '12', label: '12 hours', ms: 12 * 3600_000 },
   { id: '24', label: '24 hours', ms: 24 * 3600_000 },
 ];
-const fmtDuration = ms => {
-  const m = Math.round(ms / 60_000);
-  if (m < 60) return `${Math.max(1, m)} minute${m === 1 ? '' : 's'}`;
-  const h = Math.round(m / 60);
-  return `${h} hour${h === 1 ? '' : 's'}`;
-};
-
-function keepButtons(roomId) {
-  return [
-    new ActionRowBuilder().addComponents(
-      ...KEEP_CHOICES.map(c => new ButtonBuilder().setCustomId(`keep:${roomId}:${c.id}`).setLabel(`Keep ${c.label}`).setStyle(ButtonStyle.Primary)),
-      new ButtonBuilder().setCustomId(`keep:${roomId}:perm`).setLabel('Keep permanently').setStyle(ButtonStyle.Success),
-    ),
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`keep:${roomId}:delete`).setLabel('Delete now').setStyle(ButtonStyle.Danger),
-    ),
-  ];
-}
-
 async function removeWarning(channel, room) {
   if (!room?.warnMessageId) return;
   const msg = await channel.messages.fetch(room.warnMessageId).catch(() => null);
@@ -119,14 +82,9 @@ async function removeWarning(channel, room) {
 async function warnEmpty(channel) {
   const room = rooms[channel.id];
   if (!room || room.warnMessageId) return;
-  const ms = EMPTY_DELETE_SECONDS * 1000;
-  const unix = Math.floor((Date.now() + ms) / 1000);
-  const msg = await channel.send({
-    content: `<@${room.ownerId}> nobody is in **${channel.name}**. It will be deleted <t:${unix}:R> (in ${fmtDuration(ms)}).\n` +
-      'Want to keep it? Pick how long below, or keep it permanently.',
-    components: keepButtons(channel.id),
-    allowedMentions: { users: [room.ownerId] },
-  }).catch(() => null);
+  const unix = Math.floor((Date.now() + EMPTY_DELETE_SECONDS * 1000) / 1000);
+  const msg = await channel.send(ui.emptyWarning(channel.id, room.ownerId, channel.name, unix, channel.guild.name))
+    .catch(err => { console.error('empty warning failed:', err.message); return null; });
   if (msg) { room.warnMessageId = msg.id; save(); }
 }
 
@@ -198,6 +156,36 @@ async function grantOwner(channel, userId) {
   await channel.permissionOverwrites.edit(userId, { ViewChannel: true, Connect: true, Speak: true, Stream: true, MoveMembers: true }, memberOpts);
 }
 
+// Shared by slash commands and the welcome message buttons; each returns a short confirmation.
+async function lockRoom(channel, room) {
+  await setForAllRoles(channel, 'Connect', P.Connect, true);
+  for (const id of [room.ownerId, ...room.coOwners]) await grantOwner(channel, id);
+  room.isPrivate = true; save();
+  return 'Room is private. People in the room stay, new people cannot join.';
+}
+
+async function unlockRoom(channel, room) {
+  await setForAllRoles(channel, 'Connect', P.Connect, false);
+  room.isPrivate = false; save();
+  return 'Room is public again.';
+}
+
+async function toggleWaitingRoom(channel, room) {
+  if (room.waitingId) {
+    await channel.guild.channels.cache.get(room.waitingId)?.delete().catch(() => {});
+    room.waitingId = null; save();
+    return 'Waiting room removed.';
+  }
+  const waiting = await channel.guild.channels.create({
+    name: `waiting · ${channel.name}`.slice(0, 100),
+    type: ChannelType.GuildVoice,
+    parent: channel.parentId ?? undefined,
+  });
+  await lockRoom(channel, room); // a waiting room only makes sense if the room is private
+  room.waitingId = waiting.id; save();
+  return 'Waiting room created and your room is now private. You will get a message here when someone waits.';
+}
+
 // ---------- events ----------
 client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
   const left = oldState.channel;
@@ -222,11 +210,7 @@ async function announceWaiting(member, roomId) {
   if (!room?.alerts) return;
   const channel = member.guild.channels.cache.get(roomId);
   if (!channel) return;
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`admit:${roomId}:${member.id}`).setLabel('Let in').setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId(`reject:${roomId}:${member.id}`).setLabel('Turn away').setStyle(ButtonStyle.Secondary),
-  );
-  await channel.send({ content: `<@${room.ownerId}> ${member} is in the waiting room.`, components: [row] }).catch(() => {});
+  await channel.send(ui.waiting(roomId, room.ownerId, member.id, member.guild.name)).catch(() => {});
 }
 
 // ---------- slash commands ----------
@@ -316,33 +300,9 @@ client.on(Events.InteractionCreate, async interaction => {
         renameLog.set(channel.id, [...recent, now]);
         return reply(interaction, 'Room renamed.');
       }
-      case 'private': {
-        await setForAllRoles(channel, 'Connect', P.Connect, true);
-        for (const id of [room.ownerId, ...room.coOwners]) await grantOwner(channel, id);
-        room.isPrivate = true; save();
-        return reply(interaction, 'Room is private. People in the room stay, new people cannot join.');
-      }
-      case 'public': {
-        await setForAllRoles(channel, 'Connect', P.Connect, false);
-        room.isPrivate = false; save();
-        return reply(interaction, 'Room is public again.');
-      }
-      case 'waitingroom': {
-        if (room.waitingId) {
-          await interaction.guild.channels.cache.get(room.waitingId)?.delete().catch(() => {});
-          room.waitingId = null; save();
-          return reply(interaction, 'Waiting room removed.');
-        }
-        const waiting = await interaction.guild.channels.create({
-          name: `waiting · ${channel.name}`.slice(0, 100),
-          type: ChannelType.GuildVoice,
-          parent: channel.parentId ?? undefined,
-        });
-        await setForAllRoles(channel, 'Connect', P.Connect, true); // a waiting room only makes sense if the room is private
-        for (const id of [room.ownerId, ...room.coOwners]) await grantOwner(channel, id);
-        room.waitingId = waiting.id; room.isPrivate = true; save();
-        return reply(interaction, 'Waiting room created and your room is now private. You will get a message here when someone waits.');
-      }
+      case 'private': return reply(interaction, await lockRoom(channel, room));
+      case 'public': return reply(interaction, await unlockRoom(channel, room));
+      case 'waitingroom': return reply(interaction, await toggleWaitingRoom(channel, room));
       case 'mute': {
         const current = channel.permissionOverwrites.cache.get(target.id);
         if (current?.deny.has(P.Speak)) {
@@ -395,30 +355,43 @@ async function handleButton(interaction) {
   if (!isOwner(room, interaction.user.id)) return reply(interaction, 'Only the room owner or a co-owner can do that.');
   const channel = interaction.guild.channels.cache.get(roomId);
 
-  if (action === 'keep') { // userId slot holds the keep choice here: 1 / 3 / 12 / 24 / perm / delete
+  if (!channel) return reply(interaction, 'This room no longer exists.');
+  const guildName = interaction.guild.name;
+  const E = ui.E;
+
+  if (action === 'room') { // welcome message quick actions: lock / unlock / waiting
+    const op = userId;
+    if (op === 'lock') return reply(interaction, await lockRoom(channel, room));
+    if (op === 'unlock') return reply(interaction, await unlockRoom(channel, room));
+    if (op === 'waiting') return reply(interaction, await toggleWaitingRoom(channel, room));
+    return;
+  }
+
+  if (action === 'keep') { // third part is the keep choice: 1 / 3 / 12 / 24 / perm / delete
     const choice = userId;
-    if (!channel) return reply(interaction, 'This room no longer exists.');
+    const fromWarning = interaction.message.id === room.warnMessageId;
     if (choice === 'delete') {
-      await interaction.update({ content: 'Deleting this room...', components: [] });
+      await interaction.update(ui.notice(`${E.cross} **Deleting this room** at ${interaction.user}'s request...`, guildName));
       return deleteRoom(interaction.guild, roomId, true);
     }
     await applyKeep(channel, room, choice);
     const text = choice === 'perm'
-      ? `Kept permanently by ${interaction.user}. Use \`/keep Off\` to allow auto-delete again.`
-      : `Kept for ${KEEP_CHOICES.find(c => c.id === choice).label} by ${interaction.user} (until <t:${Math.floor(room.keepUntil / 1000)}:t>).`;
-    return interaction.update({ content: text, components: [] });
+      ? `${E.star} **Kept permanently** by ${interaction.user}. Use \`/keep Off\` to allow auto-delete again.`
+      : `${E.check} **Kept for ${KEEP_CHOICES.find(c => c.id === choice).label}** by ${interaction.user}, until <t:${Math.floor(room.keepUntil / 1000)}:t>.`;
+    // On the empty-room warning, replace the warning; on the welcome message, just confirm privately.
+    return fromWarning ? interaction.update(ui.notice(text, guildName)) : reply(interaction, text.replace(/ by <@\d+>/, ''));
   }
 
   const member = await interaction.guild.members.fetch(userId).catch(() => null);
-  if (!channel || !member) return reply(interaction, 'That person is no longer around.');
+  if (!member) return reply(interaction, 'That person is no longer around.');
 
   if (action === 'admit') {
     await channel.permissionOverwrites.edit(userId, { Connect: true }, memberOpts);
     if (member.voice.channelId === room.waitingId) await member.voice.setChannel(channel).catch(() => {});
-    await interaction.update({ content: `${member} was let in.`, components: [] });
+    await interaction.update(ui.notice(`${E.check} ${member} was let in by ${interaction.user}.`, guildName));
   } else if (action === 'reject') {
     if (member.voice.channelId === room.waitingId) await member.voice.disconnect().catch(() => {});
-    await interaction.update({ content: `${member} was turned away.`, components: [] });
+    await interaction.update(ui.notice(`${E.cross} ${member} was turned away.`, guildName));
   }
 }
 
