@@ -1,0 +1,49 @@
+# Doodify Voice
+
+Join-to-create voice rooms for Doodify Studio. Join a voice channel named **JOIN TO CREATE**
+and the bot makes you a personal room in the same category, moves you in, and deletes the room
+30 seconds after the last person leaves. Rooms in ✦ STAFF stay staff-only because each room copies
+its category's permissions.
+
+## Commands (all free, run them while inside your room)
+
+| Command | What it does |
+|---|---|
+| `/private` / `/public` | Lock the room to people you allow, or open it again |
+| `/waitingroom` | Create or remove a waiting room. Owners get **Let in / Turn away** buttons |
+| `/ban user` | Block someone from joining (and disconnect them) |
+| `/limit amount` | Set a user limit (0 = no limit) |
+| `/rename name` | Rename the room (Discord allows 2 renames per 10 minutes) |
+| `/mute user` | Disconnect someone and keep them muted if they return. Run again to unmute |
+| `/silentmode` | Only owners can talk, or back to normal |
+| `/alerts` | Turn waiting-room alerts on or off |
+| `/claim` | Take over the room if the owner left |
+| `/owner promote user` | Make someone a co-owner |
+
+## Setup
+
+1. **Create the bot** at <https://discord.com/developers/applications> → New Application →
+   name it *Doodify Voice* → **Bot** tab → *Reset Token* and copy it. No privileged intents are needed.
+2. **Invite it** (replace `CLIENT_ID` with the Application ID from the General Information tab):
+
+   ```
+   https://discord.com/oauth2/authorize?client_id=CLIENT_ID&scope=bot%20applications.commands&permissions=288378384
+   ```
+
+   That permission number covers View Channels, Manage Channels, Manage Roles, Move Members,
+   Connect, Speak, Video, Send Messages and Embed Links. Nothing else.
+3. In Doodify Studio, give the bot the **DOODIFY BOTS** role, and let it see ✦ STAFF
+   (Edit Category → Permissions → add the bot → allow View Channel, Connect, Manage Channels,
+   Manage Permissions, Move Members). Without that it cannot see the staff JOIN TO CREATE channel.
+   In Server Settings → Roles, keep the bot's role above MEMBER and CLIENT.
+4. **Run it** (needs Node.js 18.17 or newer from <https://nodejs.org>):
+
+   ```
+   cd doodify-voice-bot
+   copy .env.example .env      (then paste the token into .env)
+   npm install
+   npm start
+   ```
+
+The bot must stay running for rooms to work. Use a always-on machine or a host
+(for example a VPS or a Node hosting panel) and run `npm start` there.
