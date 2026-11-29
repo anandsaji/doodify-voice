@@ -1,6 +1,6 @@
 # Doodify Voice: Privacy Policy
 
-_Last updated: 29 November 2026_
+_Last updated: 29 November 2026 (server join/leave records added)_
 
 Doodify Voice is a Discord bot made by Doodify Studio. It creates temporary voice rooms when
 someone joins a "JOIN TO CREATE" channel and removes them when they are empty.
@@ -14,6 +14,11 @@ Only what it needs to run a room, for as long as the room exists:
 - room settings: private/public, waiting room, silent mode and alerts
 
 This is kept in a small file on the bot's server. The entry is deleted as soon as the room is deleted.
+
+When the bot is added to or removed from a server, Doodify Studio keeps a record in a private staff
+channel: the server's name, ID, icon, owner, member count and creation date, who added the bot
+(from the server's audit log, if the bot may read it), and the time. This is used to understand
+where the bot is used and to prevent abuse.
 
 ## What the bot does not do
 

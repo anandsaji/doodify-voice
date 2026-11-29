@@ -1,17 +1,19 @@
-// Doodify Voice: join-to-create temporary voice rooms for Doodify Studio.
+// Doodify Voice: join-to-create temporary voice rooms by Doodify Studio. Public: works in any server.
 // Join any voice channel named "JOIN TO CREATE" and you get your own room in the same
 // category (so it inherits that category's privacy). Rooms delete themselves once empty.
+// Server admins can create that channel with /setup.
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const {
-  Client, GatewayIntentBits, Events, ChannelType, OverwriteType, MessageFlags, ActivityType,
+  Client, GatewayIntentBits, Events, ChannelType, OverwriteType, MessageFlags, ActivityType, AuditLogEvent,
   PermissionFlagsBits: P, SlashCommandBuilder, REST, Routes,
   EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
 } = require('discord.js');
 
 const TOKEN = process.env.DISCORD_TOKEN;
-const GUILD_ID = process.env.GUILD_ID;
+const HOME_GUILD_ID = process.env.GUILD_ID; // Doodify Studio; old guild-only commands there are cleared
+const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID; // private channel for "added to / removed from server" logs
 const CREATOR_NAME = (process.env.CREATOR_CHANNEL_NAME || 'JOIN TO CREATE').trim().toUpperCase();
 const EMPTY_DELETE_SECONDS = Number(process.env.EMPTY_DELETE_SECONDS || 30);
 const BRAND = 0x673de6;
@@ -58,8 +60,11 @@ async function createRoom(member, creator) {
 }
 
 function welcomeEmbed() {
+  const logo = client.user.displayAvatarURL({ extension: 'png', size: 256 });
   return new EmbedBuilder()
     .setColor(BRAND)
+    .setAuthor({ name: 'Doodify Voice', iconURL: logo })
+    .setThumbnail(logo)
     .setTitle('Your room is ready')
     .setDescription(
       'This voice channel belongs to you. It is removed automatically after everyone leaves.\n' +
@@ -69,7 +74,7 @@ function welcomeEmbed() {
       { name: 'Moderation', value: '`/mute` `/silentmode` `/alerts`' },
       { name: 'Ownership', value: '`/rename` `/claim` `/owner promote`' },
     )
-    .setFooter({ text: 'Doodify Studio · Create. Automate. Build.' });
+    .setFooter({ text: 'Doodify Studio · Create. Automate. Build.', iconURL: logo });
 }
 
 function clearTimer(id) { clearTimeout(deleteTimers.get(id)); deleteTimers.delete(id); }
@@ -121,7 +126,6 @@ async function grantOwner(channel, userId) {
 
 // ---------- events ----------
 client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
-  if (GUILD_ID && newState.guild.id !== GUILD_ID) return;
   const left = oldState.channel;
   const joined = newState.channel;
   if (left?.id === joined?.id) return;
@@ -168,6 +172,11 @@ const commands = [
   new SlashCommandBuilder().setName('claim').setDescription('Take over the room if the owner has left'),
   new SlashCommandBuilder().setName('owner').setDescription('Room ownership')
     .addSubcommand(s => user(s.setName('promote').setDescription('Make someone a co-owner of your room'), 'Who to promote')),
+  new SlashCommandBuilder().setName('setup').setDescription('Create a JOIN TO CREATE voice channel in this server')
+    .setDefaultMemberPermissions(P.ManageChannels)
+    .setDMPermission(false)
+    .addChannelOption(o => o.setName('category').setDescription('Category to put it in (a new "Voice Rooms" category if empty)')
+      .addChannelTypes(ChannelType.GuildCategory)),
 ].map(c => c.toJSON());
 
 const reply = (i, text) => i.reply({ content: text, flags: MessageFlags.Ephemeral });
@@ -176,6 +185,15 @@ client.on(Events.InteractionCreate, async interaction => {
   try {
     if (interaction.isButton()) return await handleButton(interaction);
     if (!interaction.isChatInputCommand()) return;
+    if (!interaction.inGuild()) return reply(interaction, 'Use Doodify Voice inside a server.');
+
+    if (interaction.commandName === 'setup') {
+      if (!interaction.memberPermissions.has(P.ManageChannels)) return reply(interaction, 'You need the Manage Channels permission to run /setup.');
+      let category = interaction.options.getChannel('category');
+      if (!category) category = await interaction.guild.channels.create({ name: 'Voice Rooms', type: ChannelType.GuildCategory });
+      const creator = await interaction.guild.channels.create({ name: CREATOR_NAME, type: ChannelType.GuildVoice, parent: category.id });
+      return reply(interaction, `Done. Join ${creator} to get your own voice room. Rooms appear in **${category.name}** and delete themselves when empty.`);
+    }
 
     const channel = interaction.member.voice?.channel;
     const room = channel && rooms[channel.id];
@@ -301,17 +319,90 @@ async function handleButton(interaction) {
   }
 }
 
+// ---------- server join / leave log ----------
+const ts = d => `<t:${Math.floor(d.getTime() / 1000)}:F> (<t:${Math.floor(d.getTime() / 1000)}:R>)`;
+
+async function postLog(embed) {
+  if (!LOG_CHANNEL_ID) return;
+  const channel = await client.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
+  if (channel?.isTextBased()) await channel.send({ embeds: [embed] }).catch(err => console.error('log failed:', err.message));
+}
+
+async function whoAddedBot(guild) {
+  try {
+    const logs = await guild.fetchAuditLogs({ type: AuditLogEvent.BotAdd, limit: 5 });
+    const entry = logs.entries.find(e => e.target?.id === client.user.id);
+    return entry?.executor ? `${entry.executor.tag} (\`${entry.executor.id}\`)` : 'Unknown';
+  } catch {
+    return 'Unknown (no View Audit Log permission)';
+  }
+}
+
+client.on(Events.GuildCreate, async guild => {
+  const owner = await guild.fetchOwner().catch(() => null);
+  const embed = new EmbedBuilder()
+    .setColor(0x3ba55d)
+    .setTitle('Added to a server')
+    .setThumbnail(guild.iconURL({ size: 128 }))
+    .addFields(
+      { name: 'Server', value: `${guild.name}\n\`${guild.id}\``, inline: true },
+      { name: 'Owner', value: owner ? `${owner.user.tag}\n\`${owner.id}\`` : `\`${guild.ownerId}\``, inline: true },
+      { name: 'Members', value: String(guild.memberCount ?? 'Unknown'), inline: true },
+      { name: 'Added by', value: await whoAddedBot(guild), inline: true },
+      { name: 'Server created', value: ts(guild.createdAt), inline: true },
+      { name: 'Added at', value: ts(new Date()), inline: true },
+    )
+    .setFooter({ text: `Now in ${client.guilds.cache.size} servers` });
+  await postLog(embed);
+  console.log(`Joined server: ${guild.name} (${guild.id})`);
+});
+
+client.on(Events.GuildDelete, async guild => {
+  if (!guild.available) return; // outage, not a real removal
+  const embed = new EmbedBuilder()
+    .setColor(0xed4245)
+    .setTitle('Removed from a server')
+    .addFields(
+      { name: 'Server', value: `${guild.name ?? 'Unknown'}\n\`${guild.id}\``, inline: true },
+      { name: 'Members', value: String(guild.memberCount ?? 'Unknown'), inline: true },
+      { name: 'Removed at', value: ts(new Date()), inline: true },
+    )
+    .setFooter({ text: `Now in ${client.guilds.cache.size} servers` });
+  for (const [id, room] of Object.entries(rooms)) if (room.guildId === guild.id) delete rooms[id];
+  save();
+  await postLog(embed);
+  console.log(`Left server: ${guild.name} (${guild.id})`);
+});
+
+// ---------- status ----------
+// Bots cannot show Rich Presence images, so a rotating custom status is used instead.
+function startStatusRotation() {
+  const lines = [
+    () => 'Join a JOIN TO CREATE channel 🔊',
+    () => {
+      const n = Object.keys(rooms).length;
+      return n === 1 ? '1 voice room active 🎧' : `${n} voice rooms active 🎧`;
+    },
+    () => 'Your room, your rules · /private /limit',
+  ];
+  let i = 0;
+  const tick = () => {
+    client.user.setPresence({ status: 'online', activities: [{ type: ActivityType.Custom, name: 'custom', state: lines[i % lines.length]() }] });
+    i++;
+  };
+  tick();
+  setInterval(tick, 30 * 1000);
+}
+
 // ---------- startup ----------
 client.once(Events.ClientReady, async () => {
   console.log(`Doodify Voice online as ${client.user.tag}`);
-  client.user.setPresence({
-    status: 'online',
-    activities: [{ type: ActivityType.Custom, name: 'custom', state: 'Join a JOIN TO CREATE channel 🔊' }],
-  });
+  startStatusRotation();
   const rest = new REST().setToken(TOKEN);
-  const route = GUILD_ID ? Routes.applicationGuildCommands(client.user.id, GUILD_ID) : Routes.applicationCommands(client.user.id);
-  await rest.put(route, { body: commands });
-  console.log(`Registered ${commands.length} slash commands${GUILD_ID ? ' for the server' : ' globally'}.`);
+  await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
+  // Older versions registered commands only in the home server; clear those so they don't show twice.
+  if (HOME_GUILD_ID) await rest.put(Routes.applicationGuildCommands(client.user.id, HOME_GUILD_ID), { body: [] }).catch(() => {});
+  console.log(`Registered ${commands.length} global slash commands. In ${client.guilds.cache.size} servers.`);
 
   // Tidy up rooms left over from before a restart.
   load();

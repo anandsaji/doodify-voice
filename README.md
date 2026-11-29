@@ -5,6 +5,13 @@ and the bot makes you a personal room in the same category, moves you in, and de
 30 seconds after the last person leaves. Rooms in ✦ STAFF stay staff-only because each room copies
 its category's permissions.
 
+## Add it to your server
+
+Doodify Voice is public and free: **[Add Doodify Voice](https://discord.com/oauth2/authorize?client_id=1576409940950778017)**.
+Then run **`/setup`** (needs Manage Channels). It creates a *Voice Rooms* category with a
+**JOIN TO CREATE** channel, or pass `category:` to use one of yours. Any voice channel named
+JOIN TO CREATE works, so you can also make it by hand.
+
 ## Commands (all free, run them while inside your room)
 
 | Command | What it does |
@@ -19,6 +26,13 @@ its category's permissions.
 | `/alerts` | Turn waiting-room alerts on or off |
 | `/claim` | Take over the room if the owner left |
 | `/owner promote user` | Make someone a co-owner |
+| `/setup [category]` | Admins: create a JOIN TO CREATE channel (anywhere in the server) |
+
+## Server log
+
+Every time the bot is added to or removed from a server it posts the server name and ID, owner,
+member count, who added it, the time, and the new total server count to the channel set in
+`LOG_CHANNEL_ID` (Doodify Studio's private #bot-logs).
 
 ## Setup
 
@@ -32,7 +46,7 @@ its category's permissions.
    ```
 
    The app's install settings ask for View Channels, Manage Channels, Manage Roles, Move Members,
-   Connect, Speak, Video, Send Messages and Embed Links. Nothing else.
+   Connect, Speak, Video, Send Messages, Embed Links and View Audit Log (to log who added the bot).
 3. In Doodify Studio, give the bot the **DOODIFY BOTS** role, and let it see ✦ STAFF
    (Edit Category → Permissions → add the bot → allow View Channel, Connect, Manage Channels,
    Manage Permissions, Move Members). Without that it cannot see the staff JOIN TO CREATE channel.
