@@ -2,30 +2,29 @@
 // Join any voice channel named "JOIN TO CREATE" and you get your own room in the same
 // category (so it inherits that category's privacy). Rooms delete themselves once empty.
 // Server admins can create that channel with /setup.
-require('dotenv').config();
-const fs = require('fs');
-const path = require('path');
+const config = require('./config'); // loads .env and checks required variables first
+const store = require('./store');
 const {
   Client, GatewayIntentBits, Events, ChannelType, OverwriteType, MessageFlags, ActivityType, AuditLogEvent,
   PermissionFlagsBits: P, SlashCommandBuilder, REST, Routes,
   EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
 } = require('discord.js');
 
-const TOKEN = process.env.DISCORD_TOKEN;
-const HOME_GUILD_ID = process.env.GUILD_ID; // Doodify Studio; old guild-only commands there are cleared
-const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID; // private channel for "added to / removed from server" logs
-const CREATOR_NAME = (process.env.CREATOR_CHANNEL_NAME || 'JOIN TO CREATE').trim().toUpperCase();
-const EMPTY_DELETE_SECONDS = Number(process.env.EMPTY_DELETE_SECONDS || 30);
+const TOKEN = config.token;
+const HOME_GUILD_ID = config.homeGuildId; // Doodify Studio; old guild-only commands there are cleared
+const LOG_CHANNEL_ID = config.logChannelId; // private channel for "added to / removed from server" logs
+const CREATOR_NAME = config.creatorName;
+const EMPTY_DELETE_SECONDS = config.emptyDeleteSeconds;
 const BRAND = 0x673de6;
-const STATE_FILE = path.join(__dirname, '..', 'data', 'rooms.json');
 
-if (!TOKEN) { console.error('Missing DISCORD_TOKEN in .env'); process.exit(1); }
-
-// ---------- state (survives restarts) ----------
+// ---------- state (survives restarts; stored in MongoDB via store.js) ----------
 // rooms[channelId] = { guildId, ownerId, coOwners: [], waitingId, alerts, silent, isPrivate }
 let rooms = {};
-const load = () => { try { rooms = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { rooms = {}; } };
-const save = () => { fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true }); fs.writeFileSync(STATE_FILE, JSON.stringify(rooms, null, 2)); };
+let saveTimer = null;
+const save = () => { // batch quick successive changes into one write
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => store.saveRooms(rooms).catch(err => console.error('save failed:', err.message)), 300);
+};
 const roomForWaiting = id => Object.keys(rooms).find(k => rooms[k].waitingId === id);
 const isOwner = (room, id) => room.ownerId === id || room.coOwners.includes(id);
 const isCreator = ch => ch?.type === ChannelType.GuildVoice && ch.name.trim().toUpperCase() === CREATOR_NAME;
@@ -48,7 +47,10 @@ async function createRoom(member, creator) {
   });
   await grantOwner(channel, member.id);
 
-  rooms[channel.id] = { guildId: guild.id, ownerId: member.id, coOwners: [], waitingId: null, alerts: true, silent: false, isPrivate: false };
+  rooms[channel.id] = {
+    guildId: guild.id, ownerId: member.id, coOwners: [], waitingId: null, alerts: true, silent: false, isPrivate: false,
+    keepUntil: null, permanent: false, warnMessageId: null,
+  };
   save();
 
   try {
@@ -67,23 +69,95 @@ function welcomeEmbed() {
     .setThumbnail(logo)
     .setTitle('Your room is ready')
     .setDescription(
-      'This voice channel belongs to you. It is removed automatically after everyone leaves.\n' +
+      'This voice channel belongs to you. When everyone leaves, you get a ping here and can keep it ' +
+      'for a few hours or permanently; otherwise it is removed automatically.\n' +
       'Run these commands while you are inside the room. Every command is free.')
     .addFields(
       { name: 'Access', value: '`/private` `/public` `/waitingroom` `/ban` `/limit`' },
       { name: 'Moderation', value: '`/mute` `/silentmode` `/alerts`' },
-      { name: 'Ownership', value: '`/rename` `/claim` `/owner promote`' },
+      { name: 'Ownership', value: '`/rename` `/claim` `/owner promote` `/keep`' },
     )
     .setFooter({ text: 'Doodify Studio · Create. Automate. Build.', iconURL: logo });
 }
 
 function clearTimer(id) { clearTimeout(deleteTimers.get(id)); deleteTimers.delete(id); }
 
+// ---------- empty-room warning & keep options ----------
+const KEEP_CHOICES = [
+  { id: '1', label: '1 hour', ms: 1 * 3600_000 },
+  { id: '3', label: '3 hours', ms: 3 * 3600_000 },
+  { id: '12', label: '12 hours', ms: 12 * 3600_000 },
+  { id: '24', label: '24 hours', ms: 24 * 3600_000 },
+];
+const fmtDuration = ms => {
+  const m = Math.round(ms / 60_000);
+  if (m < 60) return `${Math.max(1, m)} minute${m === 1 ? '' : 's'}`;
+  const h = Math.round(m / 60);
+  return `${h} hour${h === 1 ? '' : 's'}`;
+};
+
+function keepButtons(roomId) {
+  return [
+    new ActionRowBuilder().addComponents(
+      ...KEEP_CHOICES.map(c => new ButtonBuilder().setCustomId(`keep:${roomId}:${c.id}`).setLabel(`Keep ${c.label}`).setStyle(ButtonStyle.Primary)),
+      new ButtonBuilder().setCustomId(`keep:${roomId}:perm`).setLabel('Keep permanently').setStyle(ButtonStyle.Success),
+    ),
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`keep:${roomId}:delete`).setLabel('Delete now').setStyle(ButtonStyle.Danger),
+    ),
+  ];
+}
+
+async function removeWarning(channel, room) {
+  if (!room?.warnMessageId) return;
+  const msg = await channel.messages.fetch(room.warnMessageId).catch(() => null);
+  await msg?.delete().catch(() => {});
+  room.warnMessageId = null;
+  save();
+}
+
+async function warnEmpty(channel) {
+  const room = rooms[channel.id];
+  if (!room || room.warnMessageId) return;
+  const ms = EMPTY_DELETE_SECONDS * 1000;
+  const unix = Math.floor((Date.now() + ms) / 1000);
+  const msg = await channel.send({
+    content: `<@${room.ownerId}> nobody is in **${channel.name}**. It will be deleted <t:${unix}:R> (in ${fmtDuration(ms)}).\n` +
+      'Want to keep it? Pick how long below, or keep it permanently.',
+    components: keepButtons(channel.id),
+    allowedMentions: { users: [room.ownerId] },
+  }).catch(() => null);
+  if (msg) { room.warnMessageId = msg.id; save(); }
+}
+
+// Called whenever a room might have become empty (someone left, bot restarted, a keep time ran out).
 function scheduleIfEmpty(channel) {
-  if (!channel || !rooms[channel.id]) return;
-  if (channel.members.size > 0) return clearTimer(channel.id);
+  const room = channel && rooms[channel.id];
+  if (!room) return;
+  if (channel.members.size > 0) { clearTimer(channel.id); removeWarning(channel, room); return; }
+  if (room.permanent) { clearTimer(channel.id); return; }
   if (deleteTimers.has(channel.id)) return;
+  const kept = room.keepUntil ? room.keepUntil - Date.now() : 0;
+  if (kept > 0) { // kept for a while: check again when the keep time runs out
+    deleteTimers.set(channel.id, setTimeout(() => {
+      deleteTimers.delete(channel.id);
+      room.keepUntil = null; save();
+      scheduleIfEmpty(channel.guild.channels.cache.get(channel.id));
+    }, Math.min(kept, 2 ** 31 - 1)));
+    return;
+  }
+  warnEmpty(channel);
   deleteTimers.set(channel.id, setTimeout(() => deleteRoom(channel.guild, channel.id), EMPTY_DELETE_SECONDS * 1000));
+}
+
+async function applyKeep(channel, room, choice) {
+  clearTimer(channel.id);
+  if (choice === 'perm') { room.permanent = true; room.keepUntil = null; }
+  else if (choice === 'off') { room.permanent = false; room.keepUntil = null; }
+  else { const c = KEEP_CHOICES.find(k => k.id === choice); room.permanent = false; room.keepUntil = Date.now() + c.ms; }
+  room.warnMessageId = null;
+  save();
+  scheduleIfEmpty(channel);
 }
 
 async function deleteRoom(guild, id, force = false) {
@@ -132,7 +206,7 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
 
   if (left && rooms[left.id]) scheduleIfEmpty(left);
   if (!joined) return;
-  if (rooms[joined.id]) clearTimer(joined.id);
+  if (rooms[joined.id]) { clearTimer(joined.id); removeWarning(joined, rooms[joined.id]); }
 
   try {
     if (isCreator(joined)) return await createRoom(newState.member, joined);
@@ -168,6 +242,11 @@ const commands = [
   new SlashCommandBuilder().setName('public').setDescription('Anyone who can see the room can join'),
   user(new SlashCommandBuilder().setName('mute').setDescription('Disconnect and mute someone (run again to unmute)'), 'Who to mute'),
   new SlashCommandBuilder().setName('silentmode').setDescription('Turn everyone\'s mic off except owners, or back on'),
+  new SlashCommandBuilder().setName('keep').setDescription('Keep your room when it is empty instead of deleting it')
+    .addStringOption(o => o.setName('duration').setDescription('How long to keep it').setRequired(true).addChoices(
+      { name: '1 hour', value: '1' }, { name: '3 hours', value: '3' }, { name: '12 hours', value: '12' },
+      { name: '24 hours', value: '24' }, { name: 'Permanently', value: 'perm' }, { name: 'Off (normal auto-delete)', value: 'off' },
+    )),
   new SlashCommandBuilder().setName('alerts').setDescription('Turn waiting-room alerts on or off'),
   new SlashCommandBuilder().setName('claim').setDescription('Take over the room if the owner has left'),
   new SlashCommandBuilder().setName('owner').setDescription('Room ownership')
@@ -195,9 +274,10 @@ client.on(Events.InteractionCreate, async interaction => {
       return reply(interaction, `Done. Join ${creator} to get your own voice room. Rooms appear in **${category.name}** and delete themselves when empty.`);
     }
 
-    const channel = interaction.member.voice?.channel;
+    // Works from inside the room's voice channel or from the room's own text chat.
+    const channel = rooms[interaction.channelId] ? interaction.channel : interaction.member.voice?.channel;
     const room = channel && rooms[channel.id];
-    if (!room) return reply(interaction, 'Join your room first, then run the command.');
+    if (!room) return reply(interaction, 'Join your room (or use its chat) first, then run the command.');
 
     if (interaction.commandName === 'claim') {
       if (room.ownerId === interaction.user.id) return reply(interaction, 'You already own this room.');
@@ -281,6 +361,14 @@ client.on(Events.InteractionCreate, async interaction => {
         save();
         return reply(interaction, room.silent ? 'Silent mode on: only owners can talk. Others may need to rejoin for it to apply.' : 'Silent mode off: everyone can talk again.');
       }
+      case 'keep': {
+        const choice = interaction.options.getString('duration');
+        await applyKeep(channel, room, choice);
+        if (choice === 'perm') return reply(interaction, 'This room is kept permanently. Run `/keep Off` to go back to normal auto-delete.');
+        if (choice === 'off') return reply(interaction, 'Keep removed. The room will be deleted again when it is empty.');
+        const label = KEEP_CHOICES.find(c => c.id === choice).label;
+        return reply(interaction, `This room is kept for ${label} (until <t:${Math.floor(room.keepUntil / 1000)}:t>), even when empty.`);
+      }
       case 'alerts': {
         room.alerts = !room.alerts; save();
         return reply(interaction, room.alerts ? 'Waiting-room alerts on.' : 'Waiting-room alerts off.');
@@ -306,6 +394,21 @@ async function handleButton(interaction) {
   if (!room) return reply(interaction, 'This room no longer exists.');
   if (!isOwner(room, interaction.user.id)) return reply(interaction, 'Only the room owner or a co-owner can do that.');
   const channel = interaction.guild.channels.cache.get(roomId);
+
+  if (action === 'keep') { // userId slot holds the keep choice here: 1 / 3 / 12 / 24 / perm / delete
+    const choice = userId;
+    if (!channel) return reply(interaction, 'This room no longer exists.');
+    if (choice === 'delete') {
+      await interaction.update({ content: 'Deleting this room...', components: [] });
+      return deleteRoom(interaction.guild, roomId, true);
+    }
+    await applyKeep(channel, room, choice);
+    const text = choice === 'perm'
+      ? `Kept permanently by ${interaction.user}. Use \`/keep Off\` to allow auto-delete again.`
+      : `Kept for ${KEEP_CHOICES.find(c => c.id === choice).label} by ${interaction.user} (until <t:${Math.floor(room.keepUntil / 1000)}:t>).`;
+    return interaction.update({ content: text, components: [] });
+  }
+
   const member = await interaction.guild.members.fetch(userId).catch(() => null);
   if (!channel || !member) return reply(interaction, 'That person is no longer around.');
 
@@ -340,6 +443,11 @@ async function whoAddedBot(guild) {
 
 client.on(Events.GuildCreate, async guild => {
   const owner = await guild.fetchOwner().catch(() => null);
+  const addedBy = await whoAddedBot(guild);
+  await store.logGuildEvent({
+    type: 'added', guildId: guild.id, guildName: guild.name, ownerId: guild.ownerId, ownerTag: owner?.user.tag ?? null,
+    memberCount: guild.memberCount ?? null, addedBy, guildCreatedAt: guild.createdAt, serverCountAfter: client.guilds.cache.size,
+  }).catch(err => console.error('guild event save failed:', err.message));
   const embed = new EmbedBuilder()
     .setColor(0x3ba55d)
     .setTitle('Added to a server')
@@ -348,7 +456,7 @@ client.on(Events.GuildCreate, async guild => {
       { name: 'Server', value: `${guild.name}\n\`${guild.id}\``, inline: true },
       { name: 'Owner', value: owner ? `${owner.user.tag}\n\`${owner.id}\`` : `\`${guild.ownerId}\``, inline: true },
       { name: 'Members', value: String(guild.memberCount ?? 'Unknown'), inline: true },
-      { name: 'Added by', value: await whoAddedBot(guild), inline: true },
+      { name: 'Added by', value: addedBy, inline: true },
       { name: 'Server created', value: ts(guild.createdAt), inline: true },
       { name: 'Added at', value: ts(new Date()), inline: true },
     )
@@ -359,6 +467,10 @@ client.on(Events.GuildCreate, async guild => {
 
 client.on(Events.GuildDelete, async guild => {
   if (!guild.available) return; // outage, not a real removal
+  await store.logGuildEvent({
+    type: 'removed', guildId: guild.id, guildName: guild.name ?? null, memberCount: guild.memberCount ?? null,
+    serverCountAfter: client.guilds.cache.size,
+  }).catch(err => console.error('guild event save failed:', err.message));
   const embed = new EmbedBuilder()
     .setColor(0xed4245)
     .setTitle('Removed from a server')
@@ -391,21 +503,25 @@ function startStatusRotation() {
     i++;
   };
   tick();
-  setInterval(tick, 30 * 1000);
+  statusTimer = setInterval(tick, 30 * 1000);
 }
+let statusTimer = null;
 
 // ---------- startup ----------
 client.once(Events.ClientReady, async () => {
-  console.log(`Doodify Voice online as ${client.user.tag}`);
+  console.log(`Logged in to Discord as ${client.user.tag} (${client.guilds.cache.size} servers)`);
   startStatusRotation();
-  const rest = new REST().setToken(TOKEN);
-  await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
-  // Older versions registered commands only in the home server; clear those so they don't show twice.
-  if (HOME_GUILD_ID) await rest.put(Routes.applicationGuildCommands(client.user.id, HOME_GUILD_ID), { body: [] }).catch(() => {});
-  console.log(`Registered ${commands.length} global slash commands. In ${client.guilds.cache.size} servers.`);
+  try {
+    const rest = new REST().setToken(TOKEN);
+    await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
+    // Older versions registered commands only in the home server; clear those so they don't show twice.
+    if (HOME_GUILD_ID) await rest.put(Routes.applicationGuildCommands(client.user.id, HOME_GUILD_ID), { body: [] }).catch(() => {});
+    console.log(`Slash commands registered: ${commands.length} global commands`);
+  } catch (err) {
+    console.error(`Slash command registration failed: ${err.message}`);
+  }
 
-  // Tidy up rooms left over from before a restart.
-  load();
+  // Pick up rooms saved before a restart: drop ones that no longer exist, re-arm timers for the rest.
   for (const [id, room] of Object.entries(rooms)) {
     const guild = client.guilds.cache.get(room.guildId);
     const channel = guild && await guild.channels.fetch(id).catch(() => null);
@@ -413,6 +529,60 @@ client.once(Events.ClientReady, async () => {
     scheduleIfEmpty(channel);
   }
   save();
+  console.log(`Ready. Tracking ${Object.keys(rooms).length} active rooms.`);
 });
 
-client.login(TOKEN);
+client.on(Events.Error, err => console.error(`Discord client error: ${err.message}`));
+
+// ---------- shutdown ----------
+let shuttingDown = false;
+async function shutdown(reason, code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`Shutting down (${reason})...`);
+  const hardStop = setTimeout(() => { console.error('Shutdown took too long; exiting.'); process.exit(code || 1); }, 18_000);
+  hardStop.unref();
+  clearInterval(statusTimer);
+  for (const id of deleteTimers.keys()) clearTimer(id);
+  try {
+    clearTimeout(saveTimer);
+    await store.saveRooms(rooms).catch(() => {}); // flush pending room changes
+    await client.destroy();
+  } catch { /* already disconnected */ }
+  await store.close(); // waits for writes, releases the lock, closes MongoDB
+  console.log('Shutdown complete.');
+  process.exit(code);
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+function explainLoginError(err) {
+  const msg = String(err?.message || err);
+  if (err?.code === 'TokenInvalid' || /token/i.test(msg)) {
+    return 'Discord rejected DISCORD_TOKEN. Reset the token in the Developer Portal (Bot tab) and update it.';
+  }
+  if (err?.code === 4014 || /disallowed intents/i.test(msg)) {
+    return 'Discord refused a privileged intent. This bot needs none; if you added one, enable it in Developer Portal > Bot > Privileged Gateway Intents.';
+  }
+  return `Discord login failed: ${msg}`;
+}
+
+(async () => {
+  try {
+    await store.connect();
+    await store.acquireLock(reason => shutdown(`lost the single-copy lock: ${reason}`, 1));
+    rooms = await store.loadRooms();
+    console.log(`Loaded ${Object.keys(rooms).length} saved rooms`);
+  } catch (err) {
+    console.error(`Startup failed: ${err.message}`);
+    await store.close().catch(() => {});
+    process.exit(1);
+  }
+  try {
+    await client.login(TOKEN);
+  } catch (err) {
+    console.error(explainLoginError(err));
+    await store.close().catch(() => {});
+    process.exit(1);
+  }
+})();

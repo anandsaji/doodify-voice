@@ -1,8 +1,8 @@
 // One-time helper: uploads assets/logo.png, assets/banner.png and assets/cover.png as the bot's
 // avatar, profile banner, application icon and application cover image. Run with:  npm run branding
-require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const { REST, Routes } = require('discord.js');
 
 const TOKEN = process.env.DISCORD_TOKEN;

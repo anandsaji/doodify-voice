@@ -1,18 +1,15 @@
 # Doodify Voice
 
-Join-to-create voice rooms for Doodify Studio. Join a voice channel named **JOIN TO CREATE**
-and the bot makes you a personal room in the same category, moves you in, and deletes the room
-30 seconds after the last person leaves. Rooms in ✦ STAFF stay staff-only because each room copies
-its category's permissions.
+Free join-to-create voice rooms for Discord, by Doodify Studio. Join a voice channel named
+**JOIN TO CREATE** and the bot makes you your own room in the same category and moves you in.
+When everyone leaves, the bot pings the room's creator in the room chat: the room will be deleted
+in 2 minutes unless they keep it for **1 / 3 / 12 / 24 hours** or **permanently** (or delete it now).
 
-## Add it to your server
+**Add it:** <https://discord.com/oauth2/authorize?client_id=1576409940950778017&permissions=288378512&scope=bot%20applications.commands>
+(permission integer `288378512` = View Channels, Manage Channels, Manage Roles, Move Members, Connect,
+Speak, Video, Send Messages, Embed Links, View Audit Log). Then run **`/setup`** (needs Manage Channels).
 
-Doodify Voice is public and free: **[Add Doodify Voice](https://discord.com/oauth2/authorize?client_id=1576409940950778017)**.
-Then run **`/setup`** (needs Manage Channels). It creates a *Voice Rooms* category with a
-**JOIN TO CREATE** channel, or pass `category:` to use one of yours. Any voice channel named
-JOIN TO CREATE works, so you can also make it by hand.
-
-## Commands (all free, run them while inside your room)
+## Commands (run inside your room or in its chat)
 
 | Command | What it does |
 |---|---|
@@ -24,44 +21,73 @@ JOIN TO CREATE works, so you can also make it by hand.
 | `/mute user` | Disconnect someone and keep them muted if they return. Run again to unmute |
 | `/silentmode` | Only owners can talk, or back to normal |
 | `/alerts` | Turn waiting-room alerts on or off |
+| `/keep duration` | Keep the room when empty: 1h, 3h, 12h, 24h, permanently, or Off |
 | `/claim` | Take over the room if the owner left |
 | `/owner promote user` | Make someone a co-owner |
-| `/setup [category]` | Admins: create a JOIN TO CREATE channel (anywhere in the server) |
+| `/setup [category]` | Admins: create a JOIN TO CREATE channel |
+
+## Environment variables
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `DISCORD_TOKEN` | yes | Bot token (Developer Portal > Bot > Reset Token) |
+| `MONGODB_URI` | yes | `mongodb+srv://doodify_voice_bot:<password>@cluster0.zw0iqyt.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0` |
+| `MONGODB_DB` | no | Database name, default `doodify_voice` |
+| `DATA_DIR` | no | Writable folder, `/data` on the host. Nothing is written there today |
+| `GUILD_ID` | no | Home server; clears old server-only command copies there |
+| `LOG_CHANNEL_ID` | no | Private channel for "added to / removed from a server" logs |
+| `CREATOR_CHANNEL_NAME` | no | Default `JOIN TO CREATE` |
+| `EMPTY_DELETE_SECONDS` | no | Grace period after the delete warning, default `120` |
+
+A `.env` next to `package.json` is read if present; values set by the host (Babysitter Environment tab,
+Docker `env_file`) always win. A missing required variable stops the bot with a one-line error naming it.
+
+## Database
+
+MongoDB Atlas, Project 0, **Cluster0**, database **`doodify_voice`**, user **`doodify_voice_bot`**
+(readWrite + dbAdmin on `doodify_voice` only, scoped to Cluster0). Network Access must allow the host
+(`15.235.205.5/32`). Collections:
+
+- `rooms`: active temporary rooms (owner, co-owners, settings, keep time)
+- `guild_events`: history of every server the bot was added to or removed from
+- `locks`: single-copy lease; a second copy waits up to 90s for the first, then exits
+
+## Discord intents
+
+Only **Guilds** and **Guild Voice States**, neither privileged. Leave Presence, Server Members and
+Message Content **off** in Developer Portal > Bot.
+
+## Babysitter
+
+1. Build: `npm run zip -- --with-env` (private, `.env` inside) or `npm run zip` (set variables in the Environment tab).
+2. First time: **New bot** > upload the zip. Updates: open the bot > **Deployments** > upload the new zip.
+3. Start command: `node src/index.js`.
+4. Healthy logs, in order:
+   ```
+   Database connected: doodify_voice
+   Lock acquired: this is the only running copy.
+   Loaded N saved rooms
+   Logged in to Discord as Doodify Voice#2193 (N servers)
+   Slash commands registered: 13 global commands
+   Ready. Tracking N active rooms.
+   ```
+5. Stop the bot anywhere else first; a second copy only waits for the lock and then exits.
+
+## Docker (fallback, any Linux server)
+
+```
+unzip doodify-voice-prod-with-env-<date>.zip -d doodify-voice && cd doodify-voice
+docker compose up -d --build
+docker compose logs -f
+```
+
+Without a with-env zip, create `.env` from `.env.example` first. Data volume: `./data:/data`.
+
+## Development
+
+`npm ci` then `npm start`. `npm run branding` re-uploads `assets/` as avatar, banner, app icon and cover.
 
 ## Server log
 
-Every time the bot is added to or removed from a server it posts the server name and ID, owner,
-member count, who added it, the time, and the new total server count to the channel set in
-`LOG_CHANNEL_ID` (Doodify Studio's private #bot-logs).
-
-## Setup
-
-1. **Get the token.** The app already exists (Application ID `1576409940950778017`, Doodify Studio team).
-   In the [Developer Portal](https://discord.com/developers/applications/1576409940950778017/bot)
-   open **Bot** → *Reset Token* and copy it. No privileged intents are needed.
-2. **Invite it:**
-
-   ```
-   https://discord.com/oauth2/authorize?client_id=1576409940950778017
-   ```
-
-   The app's install settings ask for View Channels, Manage Channels, Manage Roles, Move Members,
-   Connect, Speak, Video, Send Messages, Embed Links and View Audit Log (to log who added the bot).
-3. In Doodify Studio, give the bot the **DOODIFY BOTS** role, and let it see ✦ STAFF
-   (Edit Category → Permissions → add the bot → allow View Channel, Connect, Manage Channels,
-   Manage Permissions, Move Members). Without that it cannot see the staff JOIN TO CREATE channel.
-   In Server Settings → Roles, keep the bot's role above MEMBER and CLIENT.
-4. **Run it** (needs Node.js 18.17 or newer from <https://nodejs.org>):
-
-   ```
-   cd doodify-voice-bot
-   copy .env.example .env      (then paste the token into .env)
-   npm install
-   npm start
-   ```
-
-To (re)apply the logo and banner in `assets/` as the bot's avatar, profile banner and app icon,
-run `npm run branding` once.
-
-The bot must stay running for rooms to work. Use a always-on machine or a host
-(for example a VPS or a Node hosting panel) and run `npm start` there.
+Every add/remove is posted to `LOG_CHANNEL_ID` (server, owner, member count, who added it, time,
+server count) and stored in `guild_events`.

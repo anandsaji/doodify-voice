@@ -1,0 +1,10 @@
+node_modules
+venv
+.git
+data
+logs
+preview
+release
+scripts
+tests
+*.zip
