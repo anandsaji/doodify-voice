@@ -1,6 +1,6 @@
 {
   "name": "doodify-voice",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Join-to-create temporary voice rooms for Discord, by Doodify Studio",
   "main": "src/index.js",
   "private": true,

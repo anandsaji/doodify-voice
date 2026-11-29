@@ -62,6 +62,7 @@ function welcome(roomId, ownerId, guildName) {
       btn(`room:${roomId}:unlock`, 'Unlock', ButtonStyle.Secondary, 'users'),
       btn(`room:${roomId}:waiting`, 'Waiting room', ButtonStyle.Secondary, 'bell'),
       btn(`keep:${roomId}:24`, 'Keep 24h', ButtonStyle.Success, 'star'),
+      btn(`room:${roomId}:close`, 'Close room', ButtonStyle.Danger, 'cross'),
     ))
     .addSeparatorComponents(divider())
     .addTextDisplayComponents(footer(guildName));
@@ -104,4 +105,14 @@ function waiting(roomId, ownerId, memberId, guildName) {
   return payload(c, { users: [ownerId] });
 }
 
-module.exports = { E, welcome, emptyWarning, notice, waiting, KEEP_LABELS };
+// Private "are you sure?" shown to the owner before a room is closed.
+function confirmClose(roomId) {
+  const c = new ContainerBuilder().setAccentColor(WARN)
+    .addTextDisplayComponents(text(`### ${E.warn} Close this room?\nEveryone inside is disconnected and the channel is deleted. This can't be undone.`))
+    .addActionRowComponents(new ActionRowBuilder().addComponents(
+      btn(`room:${roomId}:closeconfirm`, 'Yes, close it', ButtonStyle.Danger, 'cross'),
+    ));
+  return { components: [c], flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral };
+}
+
+module.exports = { E, welcome, emptyWarning, notice, waiting, confirmClose, KEEP_LABELS };

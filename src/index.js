@@ -364,6 +364,12 @@ async function handleButton(interaction) {
     if (op === 'lock') return reply(interaction, await lockRoom(channel, room));
     if (op === 'unlock') return reply(interaction, await unlockRoom(channel, room));
     if (op === 'waiting') return reply(interaction, await toggleWaitingRoom(channel, room));
+    if (op === 'close') return interaction.reply(ui.confirmClose(roomId));
+    if (op === 'closeconfirm') {
+      await interaction.update(ui.notice(`${E.cross} **Closing the room...**`, guildName));
+      console.log(`Room ${roomId} closed by its owner`);
+      return deleteRoom(interaction.guild, roomId, true);
+    }
     return;
   }
 

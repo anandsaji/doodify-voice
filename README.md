@@ -9,6 +9,9 @@ in 2 minutes unless they keep it for **1 / 3 / 12 / 24 hours** or **permanently*
 (permission integer `288378512` = View Channels, Manage Channels, Manage Roles, Move Members, Connect,
 Speak, Video, Send Messages, Embed Links, View Audit Log). Then run **`/setup`** (needs Manage Channels).
 
+The welcome message in each room has quick buttons for the owner: **Lock**, **Unlock**,
+**Waiting room**, **Keep 24h** and **Close room** (asks "are you sure?" privately, then deletes the room).
+
 ## Commands (run inside your room or in its chat)
 
 | Command | What it does |
