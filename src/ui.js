@@ -15,11 +15,16 @@ const SITE = 'https://doodifystudio.com';
 // App emojis (uploaded with `npm run emojis`); plain emoji fallbacks keep messages readable without them.
 let codes = {};
 try { codes = require('./emojis.json'); } catch { /* no custom emojis yet */ }
-const FALLBACK = { logo: '🔊', shield: '🔒', users: '👥', pen: '✏️', crown: '👑', star: '⭐', bell: '🔔', cross: '✖️', info: 'ℹ️', check: '✅', warn: '⚠️', heart: '💜', link: '🔗' };
+const FALLBACK = {
+  logo: '🔊', shield: '🔒', users: '👥', pen: '✏️', crown: '👑', star: '⭐', bell: '🔔', cross: '✖️', info: 'ℹ️',
+  check: '✅', warn: '⚠️', heart: '💜', link: '🔗',
+  // animated
+  logo_shine: '🔊', sparkles: '✨', star_spin: '⭐', bell_ring: '🔔', verified: '✅', loading: '⏳', arrow_go: '➡️', live: '🟢',
+};
 const E = new Proxy({}, { get: (_, k) => codes[k] || FALLBACK[k] || '' });
 const emojiObj = k => {
-  const m = /^<a?:(\w+):(\d+)>$/.exec(codes[k] || '');
-  return m ? { name: m[1], id: m[2] } : { name: FALLBACK[k] };
+  const m = /^<(a?):(\w+):(\d+)>$/.exec(codes[k] || '');
+  return m ? { name: m[2], id: m[3], animated: m[1] === 'a' } : { name: FALLBACK[k] };
 };
 
 const asset = name => path.join(config.ROOT, 'assets', name);
@@ -33,7 +38,7 @@ const btn = (id, label, style, emoji) => {
 
 function footer(guildName) {
   const made = guildName ? ` · Made for ${guildName}` : '';
-  return text(`-# ${E.logo} **DOODIFY VOICE** · *Your room, your rules.*${made} · Powered by [Doodify Studio](${SITE})`);
+  return text(`-# ${E.logo} **DOODIFY VOICE** · *Your room, your rules.*${made} · ${E.sparkles} Powered by [Doodify Studio](${SITE})`);
 }
 
 function payload(container, { files = [], users = [] } = {}) {
@@ -48,27 +53,27 @@ function payload(container, { files = [], users = [] } = {}) {
 function welcome(roomId, ownerId, guildName) {
   const c = new ContainerBuilder().setAccentColor(BRAND)
     .addMediaGalleryComponents(banner('room-banner.png'))
-    .addTextDisplayComponents(text(`## ${E.logo} Your room is ready\nWelcome, <@${ownerId}>! This voice channel is all yours. Invite friends, lock it down, or keep it for later.`))
+    .addTextDisplayComponents(text(`## ${E.logo_shine} Your room is ready\nWelcome, <@${ownerId}>! This voice channel is yours. Everything works from the buttons below, no commands needed.`))
     .addSeparatorComponents(divider())
     .addTextDisplayComponents(text([
-      `${E.info} **How it works**`,
-      `${E.shield} **/private** · **/public** — choose who can join`,
-      `${E.link} **/invite** — let someone in, even when the room is locked`,
-      `${E.users} **/waitingroom** · **/limit** — let people in one by one, or cap the size`,
-      `${E.pen} **/rename** · **/ban** · **/mute** — make it yours and keep it calm`,
-      `${E.crown} **/owner promote** · **/claim** — share or take over the room`,
-      `${E.star} **/keep** — keep it when empty: 1 to 24 hours, or permanently`,
+      `${E.shield} **Lock** — only you, co-owners and people you invite can join`,
+      `${E.users} **Unlock** — anyone in the server can join again`,
+      `${E.link} **Invite people** — let friends in, even while it's locked`,
+      `${E.bell_ring} **Waiting room** — people knock first, you choose who comes in`,
+      `${E.star_spin} **Keep 24h** — the room stays even when everyone leaves`,
+      `${E.cross} **Close room** — delete it right now`,
     ].join('\n')))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
       btn(`room:${roomId}:lock`, 'Lock', ButtonStyle.Secondary, 'shield'),
       btn(`room:${roomId}:unlock`, 'Unlock', ButtonStyle.Secondary, 'users'),
-      btn(`room:${roomId}:waiting`, 'Waiting room', ButtonStyle.Secondary, 'bell'),
-      btn(`keep:${roomId}:24`, 'Keep 24h', ButtonStyle.Success, 'star'),
+      btn(`room:${roomId}:invite`, 'Invite people', ButtonStyle.Primary, 'link'),
     ))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
-      btn(`room:${roomId}:invite`, 'Invite people', ButtonStyle.Primary, 'link'),
+      btn(`room:${roomId}:waiting`, 'Waiting room', ButtonStyle.Secondary, 'bell_ring'),
+      btn(`keep:${roomId}:24`, 'Keep 24h', ButtonStyle.Success, 'star_spin'),
       btn(`room:${roomId}:close`, 'Close room', ButtonStyle.Danger, 'cross'),
     ))
+    .addTextDisplayComponents(text(`-# ${E.info} Prefer commands? \`/lock\` \`/unlock\` \`/invite\` \`/waitingroom\` \`/limit\` \`/rename\` \`/ban\` \`/mute\` \`/keep\` \`/owner promote\` \`/claim\``))
     .addSeparatorComponents(divider())
     .addTextDisplayComponents(footer(guildName));
   return payload(c, { files: ['room-banner.png'], users: [ownerId] });
@@ -79,10 +84,10 @@ const KEEP_LABELS = { 1: '1 hour', 3: '3 hours', 12: '12 hours', 24: '24 hours' 
 function emptyWarning(roomId, ownerId, roomName, deleteAtUnix, guildName) {
   const c = new ContainerBuilder().setAccentColor(WARN)
     .addMediaGalleryComponents(banner('room-empty-banner.png'))
-    .addTextDisplayComponents(text(`## ${E.warn} Room is empty\n<@${ownerId}>, nobody is in **${roomName}**. It will be deleted <t:${deleteAtUnix}:R>.\nWant to keep it? Pick how long, or keep it permanently.`))
+    .addTextDisplayComponents(text(`## ${E.bell_ring} Room is empty\n<@${ownerId}>, nobody is in **${roomName}**. It will be deleted <t:${deleteAtUnix}:R>.\nWant to keep it? Pick how long, or keep it permanently.`))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
       ...Object.entries(KEEP_LABELS).map(([h, label]) => btn(`keep:${roomId}:${h}`, label, ButtonStyle.Primary)),
-      btn(`keep:${roomId}:perm`, 'Permanent', ButtonStyle.Success, 'star'),
+      btn(`keep:${roomId}:perm`, 'Permanent', ButtonStyle.Success, 'star_spin'),
     ))
     .addActionRowComponents(new ActionRowBuilder().addComponents(btn(`keep:${roomId}:delete`, 'Delete now', ButtonStyle.Danger, 'cross')))
     .addSeparatorComponents(divider())
@@ -100,7 +105,7 @@ function notice(content, guildName, accent = BRAND) {
 
 function waiting(roomId, ownerId, memberId, guildName) {
   const c = new ContainerBuilder().setAccentColor(BRAND)
-    .addTextDisplayComponents(text(`### ${E.users} Someone is waiting\n<@${ownerId}>, <@${memberId}> is in the waiting room.`))
+    .addTextDisplayComponents(text(`### ${E.bell_ring} Someone is knocking\n<@${ownerId}>, <@${memberId}> is in the waiting room. Let them in?`))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
       btn(`admit:${roomId}:${memberId}`, 'Let in', ButtonStyle.Success, 'check'),
       btn(`reject:${roomId}:${memberId}`, 'Turn away', ButtonStyle.Secondary, 'cross'),
@@ -133,9 +138,9 @@ function invitePicker(roomId) {
 // DM sent to an invited member.
 function inviteDm(inviterId, roomName, guildName, url) {
   const c = new ContainerBuilder().setAccentColor(BRAND)
-    .addTextDisplayComponents(text(`### ${E.logo} You're invited\n<@${inviterId}> invited you to **${roomName}** in **${guildName}**.`))
+    .addTextDisplayComponents(text(`### ${E.sparkles} You're invited\n<@${inviterId}> invited you to **${roomName}** in **${guildName}**. You can join even if the room is locked.`))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Join the room').setURL(url),
+      new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Join the room').setURL(url).setEmoji(emojiObj('arrow_go')),
     ))
     .addSeparatorComponents(divider())
     .addTextDisplayComponents(footer(guildName));

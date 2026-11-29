@@ -9,14 +9,15 @@ in 2 minutes unless they keep it for **1 / 3 / 12 / 24 hours** or **permanently*
 (permission integer `288378512` = View Channels, Manage Channels, Manage Roles, Move Members, Connect,
 Speak, Video, Send Messages, Embed Links, View Audit Log). Then run **`/setup`** (needs Manage Channels).
 
-The welcome message in each room has quick buttons for the owner: **Lock**, **Unlock**,
-**Waiting room**, **Keep 24h**, **Invite people** and **Close room** (asks "are you sure?" privately, then deletes the room).
+The welcome message in each room has buttons for the owner, so no commands are needed: **Lock**, **Unlock**,
+**Invite people**, **Waiting room**, **Keep 24h** and **Close room** (asks "are you sure?" privately, then deletes the room).
+Lock and Unlock do the same as `/lock` and `/unlock`. Messages use animated app emojis (`npm run emojis` uploads them).
 
 ## Commands (run inside your room or in its chat)
 
 | Command | What it does |
 |---|---|
-| `/private` / `/public` | Lock the room to people you allow, or open it again |
+| `/lock` / `/unlock` | Lock the room (only you, co-owners and invited people can join) or open it again |
 | `/waitingroom` | Create or remove a waiting room. Owners get **Let in / Turn away** buttons |
 | `/ban user` | Block someone from joining (and disconnect them) |
 | `/invite user` | Let someone join even while the room is locked; they get a DM with a link |

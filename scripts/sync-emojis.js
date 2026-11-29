@@ -1,4 +1,4 @@
-// Uploads assets/emojis/dv_*.png as the app's own emojis (usable in every server the bot is in)
+// Uploads assets/emojis/dv_*.png (static) and dv_*.gif (animated) as the app's own emojis (usable in every server the bot is in)
 // and writes src/emojis.json with their <:name:id> codes. Safe to re-run: existing ones are reused.
 // Usage:  npm run emojis
 const fs = require('fs');
@@ -17,15 +17,17 @@ const OUT = path.join(__dirname, '..', 'src', 'emojis.json');
   const existing = (await rest.get(Routes.applicationEmojis(app.id))).items || [];
   const byName = Object.fromEntries(existing.map(e => [e.name, e]));
   const codes = {};
-  for (const file of fs.readdirSync(DIR).filter(f => f.endsWith('.png')).sort()) {
-    const name = path.basename(file, '.png');
+  for (const file of fs.readdirSync(DIR).filter(f => /\.(png|gif)$/.test(f)).sort()) {
+    const ext = path.extname(file);
+    const name = path.basename(file, ext);
     let emoji = byName[name];
     if (!emoji) {
-      const image = `data:image/png;base64,${fs.readFileSync(path.join(DIR, file)).toString('base64')}`;
+      const mime = ext === '.gif' ? 'image/gif' : 'image/png'; // GIFs become animated emojis
+      const image = `data:${mime};base64,${fs.readFileSync(path.join(DIR, file)).toString('base64')}`;
       emoji = await rest.post(Routes.applicationEmojis(app.id), { body: { name, image } });
-      console.log(`uploaded ${name}`);
+      console.log(`uploaded ${name}${emoji.animated ? ' (animated)' : ''}`);
     }
-    codes[name.replace(/^dv_/, '')] = `<:${emoji.name}:${emoji.id}>`;
+    codes[name.replace(/^dv_/, '')] = `<${emoji.animated ? 'a' : ''}:${emoji.name}:${emoji.id}>`;
   }
   fs.writeFileSync(OUT, JSON.stringify(codes, null, 2) + '\n');
   console.log(`Wrote src/emojis.json with ${Object.keys(codes).length} emojis`);

@@ -1,15 +1,23 @@
 {
+  "arrow_go": "<a:dv_arrow_go:1576435290606805093>",
   "bell": "<:dv_bell:1576429538681028740>",
+  "bell_ring": "<a:dv_bell_ring:1576435293085634680>",
   "check": "<:dv_check:1576429540270543039>",
   "cross": "<:dv_cross:1576429542049058827>",
   "crown": "<:dv_crown:1576429543819055318>",
   "heart": "<:dv_heart:1576429545651970139>",
   "info": "<:dv_info:1576429546989822004>",
   "link": "<:dv_link:1576429548814471258>",
+  "live": "<a:dv_live:1576435294729806085>",
+  "loading": "<a:dv_loading:1576435296675831988>",
   "logo": "<:dv_logo:1576429550609506414>",
+  "logo_shine": "<a:dv_logo_shine:1576435298651476068>",
   "pen": "<:dv_pen:1576429551897149644>",
   "shield": "<:dv_shield:1576429553851834388>",
+  "sparkles": "<a:dv_sparkles:1576435303667736606>",
   "star": "<:dv_star:1576429555458252931>",
+  "star_spin": "<a:dv_star_spin:1576435305840509098>",
   "users": "<:dv_users:1576429557450408158>",
+  "verified": "<a:dv_verified:1576435307903979660>",
   "warn": "<:dv_warn:1576429561632137236>"
 }

@@ -186,33 +186,40 @@ async function inviteMembers(channel, room, inviter, userIds) {
 }
 
 // Shared by slash commands and the welcome message buttons; each returns a short confirmation.
+// Locking is re-applied even if the room is already locked, so it also repairs a half-locked room.
 async function lockRoom(channel, room) {
+  const already = room.isPrivate;
   await setForAllRoles(channel, 'Connect', P.Connect, true);
   for (const id of [room.ownerId, ...room.coOwners]) await grantOwner(channel, id);
   room.isPrivate = true; save();
-  return 'Room is private. People in the room stay, new people cannot join.';
+  return already
+    ? `${ui.E.shield} Already locked. Use **Invite people** to let someone in.`
+    : `${ui.E.shield} **Locked.** Only you, co-owners and people you invite can join. Anyone already inside stays.`;
 }
 
 async function unlockRoom(channel, room) {
+  const already = !room.isPrivate;
   await setForAllRoles(channel, 'Connect', P.Connect, false);
   room.isPrivate = false; save();
-  return 'Room is public again.';
+  return already
+    ? `${ui.E.users} Already unlocked. Anyone in the server can join.`
+    : `${ui.E.users} **Unlocked.** Anyone in the server can join again.`;
 }
 
 async function toggleWaitingRoom(channel, room) {
   if (room.waitingId) {
     await channel.guild.channels.cache.get(room.waitingId)?.delete().catch(() => {});
     room.waitingId = null; save();
-    return 'Waiting room removed.';
+    return `${ui.E.bell_ring} **Waiting room off.** Your room stays locked; use **Unlock** to open it.`;
   }
   const waiting = await channel.guild.channels.create({
     name: `waiting · ${channel.name}`.slice(0, 100),
     type: ChannelType.GuildVoice,
     parent: channel.parentId ?? undefined,
   });
-  await lockRoom(channel, room); // a waiting room only makes sense if the room is private
+  await lockRoom(channel, room); // a waiting room only makes sense if the room is locked
   room.waitingId = waiting.id; save();
-  return 'Waiting room created and your room is now private. You will get a message here when someone waits.';
+  return `${ui.E.bell_ring} **Waiting room on.** Your room is locked. When someone joins **${waiting.name}**, you get a message here to let them in.`;
 }
 
 // ---------- events ----------
@@ -252,8 +259,8 @@ const commands = [
   new SlashCommandBuilder().setName('waitingroom').setDescription('Create or remove a waiting room for your room'),
   new SlashCommandBuilder().setName('rename').setDescription('Rename your room')
     .addStringOption(o => o.setName('name').setDescription('New name').setMaxLength(100).setRequired(true)),
-  new SlashCommandBuilder().setName('private').setDescription('Only people you allow can join'),
-  new SlashCommandBuilder().setName('public').setDescription('Anyone who can see the room can join'),
+  new SlashCommandBuilder().setName('lock').setDescription('Lock your room: only you, co-owners and invited people can join'),
+  new SlashCommandBuilder().setName('unlock').setDescription('Unlock your room: anyone in the server can join'),
   user(new SlashCommandBuilder().setName('mute').setDescription('Disconnect and mute someone (run again to unmute)'), 'Who to mute'),
   new SlashCommandBuilder().setName('silentmode').setDescription('Turn everyone\'s mic off except owners, or back on'),
   new SlashCommandBuilder().setName('keep').setDescription('Keep your room when it is empty instead of deleting it')
@@ -340,8 +347,8 @@ client.on(Events.InteractionCreate, async interaction => {
         return reply(interaction, 'Room renamed.');
       }
       case 'invite': return reply(interaction, await inviteMembers(channel, room, interaction.user, [target.id]));
-      case 'private': return reply(interaction, await lockRoom(channel, room));
-      case 'public': return reply(interaction, await unlockRoom(channel, room));
+      case 'lock': return reply(interaction, await lockRoom(channel, room));
+      case 'unlock': return reply(interaction, await unlockRoom(channel, room));
       case 'waitingroom': return reply(interaction, await toggleWaitingRoom(channel, room));
       case 'mute': {
         const current = channel.permissionOverwrites.cache.get(target.id);
@@ -407,7 +414,7 @@ async function handleButton(interaction) {
     if (op === 'invite') return interaction.reply(ui.invitePicker(roomId));
     if (op === 'close') return interaction.reply(ui.confirmClose(roomId));
     if (op === 'closeconfirm') {
-      await interaction.update(ui.notice(`${E.cross} **Closing the room...**`, guildName));
+      await interaction.update(ui.notice(`${E.loading} **Closing the room...**`, guildName));
       console.log(`Room ${roomId} closed by its owner`);
       return deleteRoom(interaction.guild, roomId, true);
     }
@@ -418,13 +425,13 @@ async function handleButton(interaction) {
     const choice = userId;
     const fromWarning = interaction.message.id === room.warnMessageId;
     if (choice === 'delete') {
-      await interaction.update(ui.notice(`${E.cross} **Deleting this room** at ${interaction.user}'s request...`, guildName));
+      await interaction.update(ui.notice(`${E.loading} **Deleting this room** at ${interaction.user}'s request...`, guildName));
       return deleteRoom(interaction.guild, roomId, true);
     }
     await applyKeep(channel, room, choice);
     const text = choice === 'perm'
-      ? `${E.star} **Kept permanently** by ${interaction.user}. Use \`/keep Off\` to allow auto-delete again.`
-      : `${E.check} **Kept for ${KEEP_CHOICES.find(c => c.id === choice).label}** by ${interaction.user}, until <t:${Math.floor(room.keepUntil / 1000)}:t>.`;
+      ? `${E.star_spin} **Kept permanently** by ${interaction.user}. Use \`/keep Off\` to allow auto-delete again.`
+      : `${E.verified} **Kept for ${KEEP_CHOICES.find(c => c.id === choice).label}** by ${interaction.user}, until <t:${Math.floor(room.keepUntil / 1000)}:t>.`;
     // On the empty-room warning, replace the warning; on the welcome message, just confirm privately.
     return fromWarning ? interaction.update(ui.notice(text, guildName)) : reply(interaction, text.replace(/ by <@\d+>/, ''));
   }
