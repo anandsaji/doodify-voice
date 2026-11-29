@@ -35,5 +35,7 @@ module.exports = {
   homeGuildId: (process.env.GUILD_ID || '').trim() || null,
   logChannelId: (process.env.LOG_CHANNEL_ID || '').trim() || null,
   creatorName: (process.env.CREATOR_CHANNEL_NAME || 'JOIN TO CREATE').trim().toUpperCase(),
-  emptyDeleteSeconds: num('EMPTY_DELETE_SECONDS', 120), // grace period after the "will be deleted" ping
+  emptyWarnSeconds: num('EMPTY_WARN_SECONDS', 900), // how long a room may sit empty before the owners are pinged
+  emptyDeleteSeconds: num('EMPTY_DELETE_SECONDS', 300), // grace period after that ping, then the room is deleted
+  roomNamePrefix: (process.env.ROOM_NAME_PREFIX || 'Doodify Voice Chat').trim(),
 };

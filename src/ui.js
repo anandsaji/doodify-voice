@@ -36,9 +36,8 @@ const btn = (id, label, style, emoji) => {
   return emoji ? b.setEmoji(emojiObj(emoji)) : b;
 };
 
-function footer(guildName) {
-  const made = guildName ? ` · Made for ${guildName}` : '';
-  return text(`-# ${E.logo} **DOODIFY VOICE** · *Your room, your rules.*${made} · ${E.sparkles} Powered by [Doodify Studio](${SITE})`);
+function footer() {
+  return text(`-# ${E.logo} **Doodify Voice** · ${E.sparkles} Powered by [Doodify Studio](${SITE})`);
 }
 
 function payload(container, { files = [], users = [] } = {}) {
@@ -50,49 +49,52 @@ function payload(container, { files = [], users = [] } = {}) {
   };
 }
 
+// Compact on purpose: banner, two short lines, two rows of short buttons, one-line footer.
 function welcome(roomId, ownerId, guildName) {
   const c = new ContainerBuilder().setAccentColor(BRAND)
     .addMediaGalleryComponents(banner('room-banner.png'))
-    .addTextDisplayComponents(text(`## ${E.logo_shine} Your room is ready\nWelcome, <@${ownerId}>! This voice channel is yours. Everything works from the buttons below, no commands needed.`))
-    .addSeparatorComponents(divider())
-    .addTextDisplayComponents(text([
-      `${E.shield} **Lock** — only you, co-owners and people you invite can join`,
-      `${E.users} **Unlock** — anyone in the server can join again`,
-      `${E.link} **Invite people** — let friends in, even while it's locked`,
-      `${E.bell_ring} **Waiting room** — people knock first, you choose who comes in`,
-      `${E.star_spin} **Keep 24h** — the room stays even when everyone leaves`,
-      `${E.cross} **Close room** — delete it right now`,
-    ].join('\n')))
+    .addTextDisplayComponents(text(`### ${E.logo_shine} Your room is ready\n<@${ownerId}>, it's all yours. **Lock** keeps strangers out, **Invite** lets friends in anyway.`))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
       btn(`room:${roomId}:lock`, 'Lock', ButtonStyle.Secondary, 'shield'),
       btn(`room:${roomId}:unlock`, 'Unlock', ButtonStyle.Secondary, 'users'),
-      btn(`room:${roomId}:invite`, 'Invite people', ButtonStyle.Primary, 'link'),
+      btn(`room:${roomId}:invite`, 'Invite', ButtonStyle.Primary, 'link'),
     ))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
-      btn(`room:${roomId}:waiting`, 'Waiting room', ButtonStyle.Secondary, 'bell_ring'),
-      btn(`keep:${roomId}:24`, 'Keep 24h', ButtonStyle.Success, 'star_spin'),
-      btn(`room:${roomId}:close`, 'Close room', ButtonStyle.Danger, 'cross'),
+      btn(`room:${roomId}:waiting`, 'Waiting', ButtonStyle.Secondary, 'bell_ring'),
+      btn(`room:${roomId}:keep`, 'Keep', ButtonStyle.Success, 'star_spin'),
+      btn(`room:${roomId}:close`, 'Close', ButtonStyle.Danger, 'cross'),
     ))
-    .addTextDisplayComponents(text(`-# ${E.info} Prefer commands? \`/lock\` \`/unlock\` \`/invite\` \`/waitingroom\` \`/limit\` \`/rename\` \`/ban\` \`/mute\` \`/keep\` \`/owner promote\` \`/claim\``))
     .addSeparatorComponents(divider())
     .addTextDisplayComponents(footer(guildName));
   return payload(c, { files: ['room-banner.png'], users: [ownerId] });
 }
 
-const KEEP_LABELS = { 1: '1 hour', 3: '3 hours', 12: '12 hours', 24: '24 hours' };
+const KEEP_LABELS = { 1: '1h', 3: '3h', 12: '12h', 24: '24h' };
+const keepRows = (roomId, extra) => [
+  new ActionRowBuilder().addComponents(
+    ...Object.entries(KEEP_LABELS).map(([h, label]) => btn(`keep:${roomId}:${h}`, label, ButtonStyle.Primary)),
+    btn(`keep:${roomId}:perm`, 'Forever', ButtonStyle.Success, 'star_spin'),
+  ),
+  new ActionRowBuilder().addComponents(extra),
+];
 
-function emptyWarning(roomId, ownerId, roomName, deleteAtUnix, guildName) {
+// Sent after the room has been empty for a while; pings the owner and every co-owner.
+function emptyWarning(roomId, ownerIds, roomName, deleteAtUnix, idleMinutes, guildName) {
+  const pings = ownerIds.map(id => `<@${id}>`).join(' ');
   const c = new ContainerBuilder().setAccentColor(WARN)
-    .addMediaGalleryComponents(banner('room-empty-banner.png'))
-    .addTextDisplayComponents(text(`## ${E.bell_ring} Room is empty\n<@${ownerId}>, nobody is in **${roomName}**. It will be deleted <t:${deleteAtUnix}:R>.\nWant to keep it? Pick how long, or keep it permanently.`))
-    .addActionRowComponents(new ActionRowBuilder().addComponents(
-      ...Object.entries(KEEP_LABELS).map(([h, label]) => btn(`keep:${roomId}:${h}`, label, ButtonStyle.Primary)),
-      btn(`keep:${roomId}:perm`, 'Permanent', ButtonStyle.Success, 'star_spin'),
-    ))
-    .addActionRowComponents(new ActionRowBuilder().addComponents(btn(`keep:${roomId}:delete`, 'Delete now', ButtonStyle.Danger, 'cross')))
+    .addTextDisplayComponents(text(`### ${E.bell_ring} Room is empty\n${pings} **${roomName}** has been empty for ${idleMinutes} min and will be deleted <t:${deleteAtUnix}:R>. Keep it?`))
+    .addActionRowComponents(...keepRows(roomId, btn(`keep:${roomId}:delete`, 'Delete now', ButtonStyle.Danger, 'cross')))
     .addSeparatorComponents(divider())
     .addTextDisplayComponents(footer(guildName));
-  return payload(c, { files: ['room-empty-banner.png'], users: [ownerId] });
+  return payload(c, { users: ownerIds });
+}
+
+// Private picker behind the welcome message's "Keep" button.
+function keepPicker(roomId) {
+  const c = new ContainerBuilder().setAccentColor(BRAND)
+    .addTextDisplayComponents(text(`### ${E.star_spin} Keep this room\nHow long should it stay when nobody is inside?`))
+    .addActionRowComponents(...keepRows(roomId, btn(`keep:${roomId}:off`, 'Off (auto-delete)', ButtonStyle.Secondary)));
+  return { components: [c], flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral };
 }
 
 function notice(content, guildName, accent = BRAND) {
@@ -147,4 +149,4 @@ function inviteDm(inviterId, roomName, guildName, url) {
   return { components: [c], flags: MessageFlags.IsComponentsV2, allowedMentions: { users: [] } };
 }
 
-module.exports = { E, welcome, emptyWarning, notice, waiting, confirmClose, invitePicker, inviteDm, KEEP_LABELS };
+module.exports = { E, welcome, emptyWarning, keepPicker, notice, waiting, confirmClose, invitePicker, inviteDm, KEEP_LABELS };

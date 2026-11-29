@@ -15,6 +15,7 @@ const TOKEN = config.token;
 const HOME_GUILD_ID = config.homeGuildId; // Doodify Studio; old guild-only commands there are cleared
 const LOG_CHANNEL_ID = config.logChannelId; // private channel for "added to / removed from server" logs
 const CREATOR_NAME = config.creatorName;
+const EMPTY_WARN_SECONDS = config.emptyWarnSeconds;
 const EMPTY_DELETE_SECONDS = config.emptyDeleteSeconds;
 const BRAND = 0x673de6;
 
@@ -38,22 +39,34 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBit
 // ---------- room lifecycle ----------
 // New channels created inside a category without explicit overwrites are synced to that
 // category by Discord, so rooms in ✦ STAFF stay staff-only without the bot copying anything.
+// Lowest number not used by another live room in this server: Doodify Voice Chat 1, 2, 3...
+const reservedNumbers = new Map(); // guildId -> numbers being created right now (two joins at once)
+function nextRoomNumber(guildId) {
+  const used = new Set(reservedNumbers.get(guildId) || []);
+  for (const r of Object.values(rooms)) if (r.guildId === guildId && r.number) used.add(r.number);
+  let n = 1;
+  while (used.has(n)) n++;
+  return n;
+}
+
 async function createRoom(member, creator) {
   const guild = member.guild;
+  const number = nextRoomNumber(guild.id);
+  const reserved = reservedNumbers.get(guild.id) || new Set();
+  reservedNumbers.set(guild.id, reserved.add(number));
   const channel = await guild.channels.create({
-    name: `${member.displayName}'s Room`.slice(0, 100),
+    name: `${config.roomNamePrefix} ${number}`.slice(0, 100),
     type: ChannelType.GuildVoice,
     parent: creator.parentId ?? undefined,
     bitrate: Math.min(96000, guild.maximumBitrate),
-  });
-  await ensureBotAccess(channel);
-  await grantOwner(channel, member.id);
-
-  rooms[channel.id] = {
-    guildId: guild.id, ownerId: member.id, coOwners: [], waitingId: null, alerts: true, silent: false, isPrivate: false,
+  }).finally(() => reserved.delete(number));
+  rooms[channel.id] = { // recorded right away so the number stays taken
+    guildId: guild.id, number, ownerId: member.id, coOwners: [], waitingId: null, alerts: true, silent: false, isPrivate: false,
     keepUntil: null, permanent: false, warnMessageId: null,
   };
   save();
+  await ensureBotAccess(channel);
+  await grantOwner(channel, member.id);
 
   try {
     await member.voice.setChannel(channel);
@@ -80,16 +93,24 @@ async function removeWarning(channel, room) {
   save();
 }
 
+// Step 2 of the empty-room flow: ping the owner and co-owners in the room chat, delete a few minutes later.
 async function warnEmpty(channel) {
   const room = rooms[channel.id];
-  if (!room || room.warnMessageId) return;
-  const unix = Math.floor((Date.now() + EMPTY_DELETE_SECONDS * 1000) / 1000);
-  const msg = await channel.send(ui.emptyWarning(channel.id, room.ownerId, channel.name, unix, channel.guild.name))
-    .catch(err => { console.error('empty warning failed:', err.message); return null; });
-  if (msg) { room.warnMessageId = msg.id; save(); }
+  if (!room || channel.members.size > 0) return;
+  if (!room.warnMessageId) {
+    const unix = Math.floor((Date.now() + EMPTY_DELETE_SECONDS * 1000) / 1000);
+    const owners = [room.ownerId, ...room.coOwners];
+    const msg = await channel.send(ui.emptyWarning(channel.id, owners, channel.name, unix, Math.round(EMPTY_WARN_SECONDS / 60), channel.guild.name))
+      .catch(err => { console.error('empty warning failed:', err.message); return null; });
+    if (msg) { room.warnMessageId = msg.id; save(); }
+    if (channel.members.size > 0) return removeWarning(channel, room); // someone joined while it was sending
+  }
+  clearTimer(channel.id);
+  deleteTimers.set(channel.id, setTimeout(() => deleteRoom(channel.guild, channel.id), EMPTY_DELETE_SECONDS * 1000));
 }
 
 // Called whenever a room might have become empty (someone left, bot restarted, a keep time ran out).
+// Step 1: wait EMPTY_WARN_SECONDS (15 min) of nobody inside, then warnEmpty.
 function scheduleIfEmpty(channel) {
   const room = channel && rooms[channel.id];
   if (!room) return;
@@ -105,8 +126,13 @@ function scheduleIfEmpty(channel) {
     }, Math.min(kept, 2 ** 31 - 1)));
     return;
   }
-  warnEmpty(channel);
-  deleteTimers.set(channel.id, setTimeout(() => deleteRoom(channel.guild, channel.id), EMPTY_DELETE_SECONDS * 1000));
+  // Already warned before a restart: go straight to the short countdown.
+  const wait = room.warnMessageId ? 0 : EMPTY_WARN_SECONDS * 1000;
+  deleteTimers.set(channel.id, setTimeout(() => {
+    deleteTimers.delete(channel.id);
+    const ch = channel.guild.channels.cache.get(channel.id);
+    if (ch && rooms[ch.id]) warnEmpty(ch);
+  }, wait));
 }
 
 async function applyKeep(channel, room, choice) {
@@ -412,6 +438,7 @@ async function handleButton(interaction) {
     if (op === 'unlock') return reply(interaction, await unlockRoom(channel, room));
     if (op === 'waiting') return reply(interaction, await toggleWaitingRoom(channel, room));
     if (op === 'invite') return interaction.reply(ui.invitePicker(roomId));
+    if (op === 'keep') return interaction.reply(ui.keepPicker(roomId));
     if (op === 'close') return interaction.reply(ui.confirmClose(roomId));
     if (op === 'closeconfirm') {
       await interaction.update(ui.notice(`${E.loading} **Closing the room...**`, guildName));
@@ -421,19 +448,24 @@ async function handleButton(interaction) {
     return;
   }
 
-  if (action === 'keep') { // third part is the keep choice: 1 / 3 / 12 / 24 / perm / delete
+  if (action === 'keep') { // third part is the keep choice: 1 / 3 / 12 / 24 / perm / off / delete
     const choice = userId;
     const fromWarning = interaction.message.id === room.warnMessageId;
+    const fromPicker = interaction.message.flags.has(MessageFlags.Ephemeral);
     if (choice === 'delete') {
       await interaction.update(ui.notice(`${E.loading} **Deleting this room** at ${interaction.user}'s request...`, guildName));
       return deleteRoom(interaction.guild, roomId, true);
     }
     await applyKeep(channel, room, choice);
+    const idle = Math.round(EMPTY_WARN_SECONDS / 60);
     const text = choice === 'perm'
-      ? `${E.star_spin} **Kept permanently** by ${interaction.user}. Use \`/keep Off\` to allow auto-delete again.`
-      : `${E.verified} **Kept for ${KEEP_CHOICES.find(c => c.id === choice).label}** by ${interaction.user}, until <t:${Math.floor(room.keepUntil / 1000)}:t>.`;
-    // On the empty-room warning, replace the warning; on the welcome message, just confirm privately.
-    return fromWarning ? interaction.update(ui.notice(text, guildName)) : reply(interaction, text.replace(/ by <@\d+>/, ''));
+      ? `${E.star_spin} **Kept permanently** by ${interaction.user}. It stays even when empty. Use **Keep room → Off** to allow auto-delete again.`
+      : choice === 'off'
+        ? `${E.info} **Auto-delete is back on.** If the room is empty for ${idle} minutes, owners get pinged, then it is deleted.`
+        : `${E.verified} **Kept for ${KEEP_CHOICES.find(c => c.id === choice).label}** by ${interaction.user}, until <t:${Math.floor(room.keepUntil / 1000)}:t>.`;
+    // On the empty-room warning or the private picker, replace that message; otherwise confirm privately.
+    if (fromWarning || fromPicker) return interaction.update(ui.notice(fromPicker ? text.replace(/ by <@\d+>/, '') : text, guildName));
+    return reply(interaction, text.replace(/ by <@\d+>/, ''));
   }
 
   const member = await interaction.guild.members.fetch(userId).catch(() => null);
@@ -522,7 +554,7 @@ function startStatusRotation() {
       const n = Object.keys(rooms).length;
       return n === 1 ? '1 voice room active 🎧' : `${n} voice rooms active 🎧`;
     },
-    () => 'Your room, your rules · /private /limit',
+    () => 'Your room, your rules · /lock /invite',
   ];
   let i = 0;
   const tick = () => {

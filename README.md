@@ -2,15 +2,16 @@
 
 Free join-to-create voice rooms for Discord, by Doodify Studio. Join a voice channel named
 **JOIN TO CREATE** and the bot makes you your own room in the same category and moves you in.
-When everyone leaves, the bot pings the room's creator in the room chat: the room will be deleted
-in 2 minutes unless they keep it for **1 / 3 / 12 / 24 hours** or **permanently** (or delete it now).
+Rooms are named **Doodify Voice Chat 1, 2, 3...** (lowest free number in the server).
+If a room stays empty for **15 minutes**, the bot pings its owner and co-owners in the room chat; the room
+is deleted **5 minutes** later unless they keep it for **1 / 3 / 12 / 24 hours** or **forever** (or delete it now).
 
 **Add it:** <https://discord.com/oauth2/authorize?client_id=1576409940950778017&permissions=288378512&scope=bot%20applications.commands>
 (permission integer `288378512` = View Channels, Manage Channels, Manage Roles, Move Members, Connect,
 Speak, Video, Send Messages, Embed Links, View Audit Log). Then run **`/setup`** (needs Manage Channels).
 
-The welcome message in each room has buttons for the owner, so no commands are needed: **Lock**, **Unlock**,
-**Invite people**, **Waiting room**, **Keep 24h** and **Close room** (asks "are you sure?" privately, then deletes the room).
+The compact welcome message in each room has buttons for the owner, so no commands are needed: **Lock**, **Unlock**,
+**Invite**, **Waiting**, **Keep** (1h / 3h / 12h / 24h / Forever / Off, shown privately) and **Close** (asks "are you sure?" privately).
 Lock and Unlock do the same as `/lock` and `/unlock`. Messages use animated app emojis (`npm run emojis` uploads them).
 
 ## Commands (run inside your room or in its chat)
@@ -42,7 +43,9 @@ Lock and Unlock do the same as `/lock` and `/unlock`. Messages use animated app 
 | `GUILD_ID` | no | Home server; clears old server-only command copies there |
 | `LOG_CHANNEL_ID` | no | Private channel for "added to / removed from a server" logs |
 | `CREATOR_CHANNEL_NAME` | no | Default `JOIN TO CREATE` |
-| `EMPTY_DELETE_SECONDS` | no | Grace period after the delete warning, default `120` |
+| `ROOM_NAME_PREFIX` | no | Room names, default `Doodify Voice Chat` (then 1, 2, 3...) |
+| `EMPTY_WARN_SECONDS` | no | How long a room may be empty before owners are pinged, default `900` (15 min) |
+| `EMPTY_DELETE_SECONDS` | no | Grace period after that ping, default `300` (5 min) |
 
 A `.env` next to `package.json` is read if present; values set by the host (Babysitter Environment tab,
 Docker `env_file`) always win. A missing required variable stops the bot with a one-line error naming it.
