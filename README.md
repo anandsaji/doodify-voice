@@ -22,15 +22,16 @@ its category's permissions.
 
 ## Setup
 
-1. **Create the bot** at <https://discord.com/developers/applications> → New Application →
-   name it *Doodify Voice* → **Bot** tab → *Reset Token* and copy it. No privileged intents are needed.
-2. **Invite it** (replace `CLIENT_ID` with the Application ID from the General Information tab):
+1. **Get the token.** The app already exists (Application ID `1576409940950778017`, Doodify Studio team).
+   In the [Developer Portal](https://discord.com/developers/applications/1576409940950778017/bot)
+   open **Bot** → *Reset Token* and copy it. No privileged intents are needed.
+2. **Invite it:**
 
    ```
-   https://discord.com/oauth2/authorize?client_id=CLIENT_ID&scope=bot%20applications.commands&permissions=288378384
+   https://discord.com/oauth2/authorize?client_id=1576409940950778017
    ```
 
-   That permission number covers View Channels, Manage Channels, Manage Roles, Move Members,
+   The app's install settings ask for View Channels, Manage Channels, Manage Roles, Move Members,
    Connect, Speak, Video, Send Messages and Embed Links. Nothing else.
 3. In Doodify Studio, give the bot the **DOODIFY BOTS** role, and let it see ✦ STAFF
    (Edit Category → Permissions → add the bot → allow View Channel, Connect, Manage Channels,
